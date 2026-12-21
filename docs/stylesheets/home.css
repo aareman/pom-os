@@ -1,5 +1,14 @@
 /* Landing page. Use the documentation palette for both reading modes. */
-.md-main { display: none; }
+.md-content,
+.md-sidebar--secondary { display: none; }
+/* The menu drawer lives inside .md-main, so the element stays on narrow
+   windows, taking no room; hiding it left the menu button opening only the
+   grey backdrop. On a wide window the drawer is a column, and goes. */
+.md-main { flex-grow: 0; }
+.md-main__inner { margin-top: 0; }
+@media screen and (min-width: 76.25em) {
+  .md-main { display: none; }
+}
 .md-footer__inner:not([hidden]) { display: none; }
 
 .ko {
