@@ -163,6 +163,43 @@ def test_markup_alone_never_convicts_a_page(scorer):
     assert content.score_html(html, scorer).level == content.CLEAN
 
 
+def test_titles_and_descriptions_are_read_in_any_attribute_order():
+    html = ("<html><head><title lang='en'>Soup recipes</title>"
+            "<meta content='Grandma&#39;s kneidlach' name='description'>"
+            '<meta property="og:title" content="It\'s soup season">'
+            '<meta name="viewport" content="width=device-width">'
+            "</head><body><p>Welcome.</p></body></html>")
+    text = content.visible_text(html)
+    assert text.count("Soup recipes") == 2  # the title, and the page text
+    assert "Grandma's kneidlach" in text
+    assert "It's soup season" in text
+    assert "device-width" not in text
+
+
+def _seconds(call) -> float:
+    import time
+
+    started = time.perf_counter()
+    call()
+    return time.perf_counter() - started
+
+
+def test_a_script_full_of_escaped_title_tags_is_read_promptly():
+    # A script that builds markup writes "<\/title>", so none of these
+    # openers has a closer. The old pattern scanned the rest of the page
+    # from each one: seconds per page, on the filter's only event loop,
+    # until the watchdog killed it and browsing stopped (2026-12-29).
+    script = "".join(f'h+="<li><title>"+t[{i}]+"<\\/title></li>";' for i in range(4000))
+    html = f"<html><head><title>Shop</title></head><body><script>{script}</script></body></html>"
+    assert _seconds(lambda: content.visible_text(html)) < 1.0
+    assert _seconds(lambda: content.visible_text("<title>x " * 22_000)) < 1.0
+
+
+def test_meta_tags_that_never_close_are_read_promptly():
+    html = ('<meta name="description" ' + "a" * 50) * 2_600
+    assert _seconds(lambda: content.visible_text(html)) < 1.0
+
+
 def test_the_scan_only_reads_the_top_of_a_huge_page(scorer):
     html = "<html><body>" + ("filler " * 100_000) + "porn xxx live sex</body></html>"
     # Not a verdict either way — the point is that it returns promptly and
