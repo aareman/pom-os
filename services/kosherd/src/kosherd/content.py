@@ -328,12 +328,34 @@ _MARKUP = re.compile(
     r"|<!--.*?-->|<[^>]*>",
     re.IGNORECASE | re.DOTALL,
 )
-_META = re.compile(
-    r"<meta[^>]+(?:name|property)\s*=\s*[\"'](?:description|og:description|"
-    r"og:title|keywords)[\"'][^>]+content\s*=\s*[\"']([^\"']*)[\"']",
-    re.IGNORECASE,
-)
-_TITLE = re.compile(r"<title[^>]*>(.*?)</title", re.IGNORECASE | re.DOTALL)
+# The title and the description tags. Each match may run only to the next
+# "<" or ">", never on to the end of the page: a page whose script writes
+# "<title>" thousands of times with the closer escaped ("<\/title>") made
+# the old `<title[^>]*>(.*?)</title` scan the rest of the page from every
+# one of them — seconds per page, on the filter's only event loop, until
+# the watchdog killed it and every page of every account stopped. The
+# stretches between one "<" and the next do not overlap, so this is linear.
+# A title or description cut short here is not lost: its words are still
+# in the page text that _MARKUP leaves behind.
+_META_TAG = re.compile(r"<meta\b([^<>]{0,4096})>", re.IGNORECASE)
+_ATTRIBUTE = re.compile(
+    r"""([^\s"'=<>/]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""")
+_META_NAMES = frozenset({"description", "og:description", "og:title", "keywords"})
+_TITLE = re.compile(r"<title\b[^<>]{0,1024}>([^<]{0,8192})</title", re.IGNORECASE)
+
+
+def _meta_descriptions(document: str) -> list[str]:
+    """The content of each description, title or keywords meta tag."""
+    found = []
+    for tag in _META_TAG.finditer(document):
+        attributes = {}
+        for match in _ATTRIBUTE.finditer(tag.group(1)):
+            value = next((v for v in match.group(2, 3, 4) if v is not None), "")
+            attributes.setdefault(match.group(1).lower(), value)
+        name = attributes.get("name") or attributes.get("property") or ""
+        if name.lower() in _META_NAMES and "content" in attributes:
+            found.append(attributes["content"])
+    return found
 
 
 def _drop_open_tail(document: str) -> str:
@@ -378,7 +400,7 @@ def visible_text(html: str, limit: int = 200_000) -> str:
     # place it is scored as words ("xxx-large", "1 ul", SVG path data).
     document = _drop_open_tail(html[:limit])
     parts = [m.group(1) for m in _TITLE.finditer(document)]
-    parts += [m.group(1) for m in _META.finditer(document)]
+    parts += _meta_descriptions(document)
     parts.append(_MARKUP.sub(" ", document))
     # Entities spell letters too: a page that writes &eacute; or &#1489;
     # is read as the letters it means, not as the markup it used.
