@@ -1,6 +1,10 @@
 """The clock that ends a session: counting, warning, locking, signing out.
 
-kosherd runs one tick a minute. Each tick asks logind who is signed in and
+While someone with a time limit is signed in, kosherd runs one tick a
+minute; otherwise it looks only when something happens (a sign-in or
+sign-out, the computer waking, a policy change), and when a used-up day
+ends, so an idle computer is not woken each minute for nothing (see
+`wanted` and `until_new_day`). Each tick asks logind who is signed in and
 whether they are idle, adds the elapsed minute to every active, limited
 account's budget, and works out how long each has left — until the daily
 limit runs out or the allowed hours end, whichever comes first. Then:
@@ -41,6 +45,8 @@ WARN_AT = (15 * 60, 5 * 60)
 # Between the lock and the sign-out: long enough for the notification to
 # be read, short enough that unlocking again buys nothing worth having.
 GRACE_SECONDS = 60
+# How long after midnight the day's block is lifted: past it on any clock.
+NEW_DAY_MARGIN = 5
 
 
 @dataclass(frozen=True)
@@ -72,6 +78,14 @@ class Timekeeper:
         self._blocked: set[int] = set()
         self._seen_sessions: set[str] = set()
         self._conf_key: tuple | None = None
+        self._exhausted: set[int] = set()
+        self._trimmed_at = 0.0
+        # Whether the last tick found someone limited signed in: the minute
+        # timer runs only then. True until the first tick has looked.
+        self.wanted = True
+        # The minute timer stopped after the last tick, so this one may be
+        # the first in hours: what was blocked is worked out afresh.
+        self._paused = False
 
     # -- one minute ------------------------------------------------------
 
@@ -81,6 +95,7 @@ class Timekeeper:
         if self._last_tick is not None:
             elapsed = int(min(max(0.0, now - self._last_tick), MAX_CHARGE_SECONDS))
         self._last_tick = now
+        resumed = self._paused
 
         policy = self._policy()
         sessions = list(self._sessions())
@@ -92,10 +107,12 @@ class Timekeeper:
 
         exhausted: set[int] = set()
         blocked_now: set[int] = set()
+        watched = False
         for user in policy.effective_users():
             if user.admin or not timelimits.is_limited(user.time):
                 self._forget(user.uid)
                 continue
+            watched = watched or user.uid in present
             if user.uid in active and elapsed:
                 self.usage.add(user.uid, elapsed, now)
             state = timelimits.status(user.time, self.usage.used_today(user.uid, now), now)
@@ -103,12 +120,13 @@ class Timekeeper:
                 exhausted.add(user.uid)
             if state["blocked"]:
                 blocked_now.add(user.uid)
-                self._enforce(user.uid, state, sessions, new_ids, present, now)
+                self._enforce(user.uid, state, sessions, new_ids, present, now, resumed)
                 continue
             self._locked_at.pop(user.uid, None)
             self._maybe_warn(user.uid, state, present)
 
         self._blocked = blocked_now
+        self._exhausted = exhausted
         key = (policy.revision, frozenset(exhausted),
                tuple(sorted((u.uid, u.username) for u in policy.effective_users())))
         if key != self._conf_key:
@@ -117,16 +135,39 @@ class Timekeeper:
                 self._write_conf(policy, exhausted)
             except OSError as e:
                 log.error("could not write the sign-in schedule: %s", e)
-        if int(now) % 3600 < TICK_SECONDS:  # once an hour is plenty
+        if now - self._trimmed_at >= 3600:  # once an hour is plenty
+            self._trimmed_at = now
             self.usage.trim(now)
+        self.wanted = watched
+        self._paused = not watched
+        if not watched:
+            # No limited person here, so the minute timer stops. The next
+            # tick may come hours later; none of that time was anyone's.
+            self._last_tick = None
 
-    def _enforce(self, uid: int, state: dict, sessions, new_ids, present, now) -> None:
+    def until_new_day(self, now: float | None = None) -> float | None:
+        """Seconds until a used-up day's sign-in block must be lifted, or
+        None when no account's time is used up. Nothing else changes the
+        sign-in schedule while nobody limited is signed in: pam_time keeps
+        the allowed hours on its own, but the line refusing an account all
+        day is only taken out by a tick after midnight."""
+        if not self._exhausted:
+            return None
+        now = self._clock() if now is None else now
+        t = time.localtime(now)
+        midnight = time.mktime((t.tm_year, t.tm_mon, t.tm_mday + 1, 0, 0, 0, 0, 0, -1))
+        return max(0.0, midnight - now) + NEW_DAY_MARGIN
+
+    def _enforce(self, uid: int, state: dict, sessions, new_ids, present, now,
+                 resumed: bool = False) -> None:
         why = timelimits.WHY_LIMIT if state["reason"] == "limit" else timelimits.WHY_SCHEDULE
         if uid not in present:
             self._locked_at.pop(uid, None)
             return
         arrived = [s for s in sessions if s.uid == uid and s.id in new_ids]
-        if uid in self._blocked and arrived and len(arrived) == len(
+        # After a pause the last tick's verdict is stale: blocked now is
+        # what counts for a person who was not here then.
+        if (uid in self._blocked or resumed) and arrived and len(arrived) == len(
                 [s for s in sessions if s.uid == uid]):
             # Every session this person has appeared while they were already
             # blocked: a sign-in the gate should have refused. No grace.
