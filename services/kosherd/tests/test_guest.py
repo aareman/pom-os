@@ -108,3 +108,23 @@ def test_ai_filter_defaults_on_and_stays_local_to_each_account():
     assert not saved.users[0].filter_ai
     assert all(u.filter_ai for u in saved.users[1:])
     assert not next(u for u in saved.effective_users() if u.username == GUEST_USERNAME).filter_ai
+
+
+def test_the_coding_tools_setting_defaults_on_and_is_never_the_guests():
+    import pytest
+    from kosherd import policy as policy_mod
+    from kosherd.daemon import Daemon
+    from kosherd.policy import PolicyError
+
+    daemon = Daemon.__new__(Daemon)
+    daemon.policy = example()
+    daemon._save_and_apply = lambda: None
+    user = daemon.policy.users[0]
+    assert all(u.filter_ai_tools for u in daemon.policy.users)
+    daemon.impl_SetFilterAITools(user.uid, False, "")
+    policy_mod.validate(daemon.policy.to_dict())
+    saved = Policy.from_dict(daemon.policy.to_dict())
+    assert not saved.users[0].filter_ai_tools and saved.users[0].filter_ai
+    assert all(u.filter_ai_tools for u in saved.users[1:])
+    with pytest.raises(PolicyError):
+        daemon.impl_SetFilterAITools(daemon.policy.guest.uid or 4242, False, "")

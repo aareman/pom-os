@@ -116,6 +116,7 @@ def write_mitm_rules(policy: Policy, tailnet_allowed: tuple[str, ...] | None = N
             "media_level": user.media_level,
             "cover_style": getattr(user, "cover_style", "frost"),
             **({"filter_ai": False} if getattr(user, "filter_ai", True) is False else {}),
+            **({"filter_ai_tools": False} if getattr(user, "filter_ai_tools", True) is False else {}),
             "language_filter": getattr(user, "language_filter", "off"),
             "youtube": user.youtube,
             "calm": getattr(user, "calm", {}),

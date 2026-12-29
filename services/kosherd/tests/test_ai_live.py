@@ -29,6 +29,7 @@ class Policy:
     def filter_ai_for(self, uid):
         return True
 
+    def filter_ai_tools_for(self, uid): return True
     def language_filter_for(self, uid): return "substitute"
     def blocked_categories_for(self, uid): return []
 class Owner:

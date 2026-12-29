@@ -9,7 +9,9 @@ through untouched, because an AI site whose plumbing is broken is not
 filtered, it is down.
 
 A refusal never forwards what it refused: the body callback drops the
-upstream bytes and sends a notice instead.
+upstream bytes and sends a notice instead. To a program that speaks one of
+the API shapes, the notice is the end of the answer rather than an error,
+so that an assistant reads it on its next turn and can change course.
 """
 
 from __future__ import annotations
@@ -38,8 +40,15 @@ Provider = Literal["chatgpt", "claude", "api"]
 Kind = Literal["events", "lines", "json"]
 REFUSED: Final = "refused"
 
-ERROR: Final = json.dumps({"type": "error", "error": {
-    "type": "kosher_content_blocked", "message": BLOCKED_TEXT}}).encode()
+
+def error_body(why: str = "") -> bytes:
+    """The refusal a tool shows: that it was the filter, and what for."""
+    message = f"{BLOCKED_TEXT} The filter found {why}." if why else BLOCKED_TEXT
+    return json.dumps({"type": "error", "error": {
+        "type": "kosher_content_blocked", "message": message}}).encode()
+
+
+ERROR: Final = error_body()
 
 # The same table the main addon uses for pages: which content level refuses
 # an answer, by the account's picture level.
@@ -57,6 +66,7 @@ DROPPED_HEADERS: Final = ("content-length", "content-encoding", "etag", "content
 class AccountPolicy(Protocol):
     def media_level_for(self, uid: int | None) -> str: ...
     def filter_ai_for(self, uid: int | None) -> bool: ...
+    def filter_ai_tools_for(self, uid: int | None) -> bool: ...
     def language_filter_for(self, uid: int | None) -> str: ...
     def blocked_categories_for(self, uid: int | None) -> list: ...
 
@@ -152,7 +162,13 @@ def looks_like_ai(flow: http.HTTPFlow) -> bool:
 
 def api_shaped(selected: Provider, flow: http.HTTPFlow) -> bool:
     """Does this event stream speak an API (ai_api) rather than ChatGPT's page protocol?"""
-    return selected != "chatgpt" or "/codex/" in flow.request.path.split("?", 1)[0]
+    return selected != "chatgpt" or coding_tool(selected, flow)
+
+
+def coding_tool(selected: Provider | None, flow: http.HTTPFlow) -> bool:
+    """Is this a program calling a company's API, rather than a chat page?"""
+    return selected == "api" or (
+        selected == "chatgpt" and "/codex/" in flow.request.path.split("?", 1)[0])
 
 
 class Decoder:
@@ -206,6 +222,7 @@ class ResponseBody:
         self.lenient = lenient
         self.buffer = bytearray()
         self.refused = False
+        self.why = ""
 
     def __call__(self, chunk: bytes) -> list[bytes]:
         # A list, never b"": mitmproxy writes whatever bytes come back, and
@@ -239,16 +256,18 @@ class ResponseBody:
             self.refused = True
             self.buffer.clear()
             blocked = error if isinstance(error, OutputBlocked) else OutputBlocked(str(error))
-            log.info("AI answer refused: %s", error)
+            log.info("AI answer refused: %s: %s", error, blocked.describe())
+            self.why = blocked.describe()
             self.note(blocked)
-            return self.refusal()
+            ending = self.stream.withhold(blocked) if isinstance(self.stream, ApiStream) else b""
+            return blocked.released + (ending or self.refusal())
 
     def refusal(self) -> bytes:
         if self.kind == "events":
-            return b"event: error\ndata: " + ERROR + b"\n\n"
+            return b"event: error\ndata: " + error_body(self.why) + b"\n\n"
         if self.kind == "lines":
             return dumps({"version": 1, "type": "end"}).encode() + b"\n"
-        return ERROR
+        return error_body(self.why)
 
 
 @final
@@ -261,7 +280,7 @@ class AIFilter:
 
     # ---- policy -----------------------------------------------------------
 
-    def _filters(self, uid: int) -> ContentFilter:
+    def _filters(self, uid: int, flow: http.HTTPFlow) -> ContentFilter:
         policy = self.owner.policy
         level = policy.media_level_for(uid)
         tolerance = CONTENT_TOLERANCE.get(level, content.NSFW)
@@ -270,7 +289,20 @@ class AIFilter:
             tolerance = content.IMMODEST
         text = TextFilter(TextPolicy(policy.language_filter_for(uid), tolerance),
                           (self.owner.wordlist, self.owner.scorer))
-        return ContentFilter(text, ImageFilter(level, self._judge))
+        noted: set[str] = set()
+
+        def note(error: OutputBlocked) -> None:
+            # Some APIs send a finished call three times over: one line.
+            if error.describe() not in noted:
+                noted.add(error.describe())
+                log.info("AI tool call refused: %s", error.describe())
+                self._note(flow, uid, error, call=True)
+
+        # Words in a call may be let through for a program on this account
+        # that writes code. A chat page shows what is in a call, so there
+        # it is part of the answer whatever the setting.
+        check = not coding_tool(provider(flow.request.pretty_host), flow) or policy.filter_ai_tools_for(uid)
+        return ContentFilter(text, ImageFilter(level, self._judge), check, note)
 
     def _judge(self, data: bytes) -> vision.ImageVerdict | None:
         # Generated content must not inherit the ordinary web icon exemption.
@@ -278,11 +310,12 @@ class AIFilter:
             return None
         return self.owner.vision.verdict(data)
 
-    def _note(self, flow: http.HTTPFlow, uid: int, error: OutputBlocked) -> None:
+    def _note(self, flow: http.HTTPFlow, uid: int, error: OutputBlocked, *, call: bool = False) -> None:
         """One line in the activity log; never a filtering failure."""
         try:
             activity.record("proxy", activity.BLOCK, uid, url=flow.request.pretty_url,
-                            why="ai:" + error.reason)
+                            why=("ai-call:" if call else "ai:") + error.reason,
+                            detail=error.describe())
         except Exception:  # noqa: BLE001 - the log is a convenience
             log.debug("could not record activity", exc_info=True)
 
@@ -313,7 +346,7 @@ class AIFilter:
         if kind is None:
             return
         lenient = selected is None  # a host nobody listed: unreadable is not refused
-        filters = self._filters(uid)
+        filters = self._filters(uid, flow)
         note = lambda error, flow=flow, uid=uid: self._note(flow, uid, error)  # noqa: E731
         try:
             decoder = Decoder(header(response.headers, "content-encoding"))
@@ -334,12 +367,33 @@ class AIFilter:
                     stream = ApiStream(filters, lenient)
             elif kind == "lines":
                 stream = LineStream(filters, note) if selected == "chatgpt" else ApiLines(filters, lenient)
-            response.stream = ResponseBody(filters, kind, decoder, stream, note, lenient)
+            body = ResponseBody(filters, kind, decoder, stream, note, lenient)
+            if kind == "json" and selected == "api":
+                # One document, sent whole. Held here rather than in the
+                # body callback, so that a refusal can still change the
+                # status: an error under "200" reads as a broken answer.
+                response.stream = False
+                flow.metadata["kosher_ai_body"] = body
+            else:
+                response.stream = body
         for name in DROPPED_HEADERS:
             if name in response.headers:
                 del response.headers[name]
         response.headers["cache-control"] = "no-store"
         response.headers["x-kosheros"] = "ai-inspected"
+
+    def response(self, flow: http.HTTPFlow) -> None:
+        body = flow.metadata.pop("kosher_ai_body", None)
+        response = flow.response
+        if body is None or response is None:
+            return
+        checked = body.output(response.raw_content or b"") + body.output(b"")
+        if body.refused:
+            response.status_code, response.reason = 400, "Bad Request"
+            # The makers' own libraries read this: asking again would only
+            # spend another answer on the same refusal.
+            response.headers["x-should-retry"] = "false"
+        response.content = checked
 
     def websocket_message(self, flow: http.HTTPFlow) -> None:
         uid = flow.metadata.get("kosher_uid")
@@ -364,16 +418,19 @@ class AIFilter:
         try:
             if not message.is_text:
                 raise OutputBlocked("Unsupported AI websocket protocol")
-            socket = state or self.sockets.setdefault(flow.id, SocketFilter(self._filters(uid)))
+            socket = state or self.sockets.setdefault(flow.id, SocketFilter(self._filters(uid, flow)))
             frames = socket.feed(message.content)
-            message.content = frames[0] if frames else b""
+            if not frames:
+                message.drop()  # part of a call still being held
+                return
+            message.content = frames[0]
             for extra in frames[1:]:
                 _inject(flow, extra)
         except (OutputBlocked, InvalidEventStream, UnicodeError, RecursionError) as error:
-            message.content = ERROR
-            self.sockets[flow.id] = REFUSED
-            log.info("AI websocket refused: %s", error)
             blocked = error if isinstance(error, OutputBlocked) else OutputBlocked(str(error))
+            message.content = error_body(blocked.describe())
+            self.sockets[flow.id] = REFUSED
+            log.info("AI websocket refused: %s: %s", error, blocked.describe())
             self._note(flow, uid, blocked)
 
     def websocket_end(self, flow: http.HTTPFlow) -> None:

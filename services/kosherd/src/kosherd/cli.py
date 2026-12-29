@@ -613,6 +613,8 @@ def cmd_activity(args) -> int:
                 what += "  (guardian)"
         elif kind == "block":
             what = f"{who:<12} blocked   {e.get('url', '')}  [{e.get('why', '')}]"
+            if e.get("detail"):
+                what += f"  {e['detail']}"
         elif kind == "pictures":
             what = f"{who:<12} pictures  {e.get('url', '')}"
         elif kind == "video":
@@ -888,6 +890,12 @@ def cmd_adblock(args) -> int:
 def cmd_ai_filter(args) -> int:
     _client().set_filter_ai(args.uid, args.setting == "on", _guardian_pw(args))
     print(f"uid {args.uid}: AI answer filtering -> {args.setting}")
+    return 0
+
+
+def cmd_ai_tools(args) -> int:
+    _client().set_filter_ai_tools(args.uid, args.setting == "on", _guardian_pw(args))
+    print(f"uid {args.uid}: checking the words in AI tool calls -> {args.setting}")
     return 0
 
 
@@ -2017,6 +2025,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("setting", choices=["on", "off"])
     s.add_argument("--guardian-password")
     s.set_defaults(func=cmd_ai_filter)
+
+    s = sub.add_parser("ai-tools", help="check the words in what AI coding tools write and run")
+    s.add_argument("uid", type=int)
+    s.add_argument("setting", choices=["on", "off"])
+    s.add_argument("--guardian-password", help=argparse.SUPPRESS)
+    s.set_defaults(func=cmd_ai_tools)
 
     s = sub.add_parser("language", help="what to do about bad language")
     s.add_argument("uid", type=int)

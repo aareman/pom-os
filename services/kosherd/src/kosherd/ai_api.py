@@ -8,15 +8,25 @@ Gemini. Each event is recognised by its shape, so one handler serves every
 host and a host that serves two shapes.
 
 Text deltas are joined per output stream and released with a held-back tail,
-tool arguments are held until complete and refused rather than rewritten,
-and the full-text copies the APIs send at the end are checked whole.
+a tool call is held, name and all, until its arguments are complete, and the
+full-text copies the APIs send at the end are checked whole. A refused call
+is replaced (ContentFilter.refuse), not rewritten, and the answer goes on.
 """
 
 from collections.abc import Callable
 from typing import Final, final
 
 from .ai_generic import GenericText
-from .ai_json import ContentFilter, arguments_payload, dumps, mapping, parse, signed, thinking_block
+from .ai_json import (
+    CLIENT_CALLS,
+    ContentFilter,
+    arguments_payload,
+    dumps,
+    mapping,
+    parse,
+    signed,
+    thinking_block,
+)
 from .ai_lines import LineDecoder
 from .ai_sse import Decoder, Event
 from .ai_text import OutputBlocked, TextStream
@@ -49,27 +59,71 @@ class ApiEvents:
         self.generic = GenericText(filters)
         self.streams: dict[tuple, tuple[TextStream, Template]] = {}
         self.inputs: dict[tuple, str] = {}
+        self.calls: dict[tuple, dict] = {}  # calls announced but not yet released
         self.ended = False
+        self.shape = ""  # which API this is, once an answer has begun
+        self.block: tuple[int, str] | None = None  # Anthropic's open content block
+        self.blocks = 0  # and the index the next one would have
 
     def event(self, data: dict) -> list[dict]:
+        """What to send for this event: possibly nothing, while a call is held."""
         kind = data.get("type")
         if isinstance(kind, str):
             if kind in ANTHROPIC:
-                return self._anthropic(data)
+                out = self._anthropic(data)
+                for item in out:
+                    self._follow(item)
+                return out
             if kind.startswith("response."):
                 return self._responses(data)
         if isinstance(data.get("choices"), list):
+            self.shape = "chat"
             return self._chat(data)
         if isinstance(data.get("candidates"), list):
+            self.shape = "gemini"
             return self._gemini(data)
         # A shape nobody taught us: every string that reads as prose is checked.
         return [self.generic.clean(data)]
 
     def finish(self) -> list[dict]:
         """The stream ended: release what was held back, once it is checked."""
-        if self.inputs:
+        if self.inputs or self.calls:
             raise OutputBlocked("AI tool arguments ended before they were complete")
         return self._flush(list(self.streams))
+
+    def withhold(self, error: OutputBlocked) -> list[dict]:
+        """End a refused answer as a finished one that says what was refused.
+
+        An error event makes a tool throw the answer away and ask again
+        blind, or stop. Finished normally, the notice is part of the
+        conversation. Nothing for a shape this cannot end properly, or for
+        an answer that could not be read: those stay errors."""
+        if error.reason == "protocol" or self.ended:
+            return []
+        text = error.notice()
+        if self.shape == "anthropic":
+            out: list[dict] = []
+            index = self.blocks
+            if self.block is not None and self.block[1] == "text":
+                index, text = self.block[0], "\n\n" + text
+            else:
+                if self.block is not None:
+                    out.append({"type": "content_block_stop", "index": self.block[0]})
+                out.append({"type": "content_block_start", "index": index,
+                            "content_block": {"type": "text", "text": ""}})
+            return out + [
+                {"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": text}},
+                {"type": "content_block_stop", "index": index},
+                {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                 "usage": {"output_tokens": 0}},
+                {"type": "message_stop"}]
+        if self.shape == "chat":
+            return [{"object": "chat.completion.chunk", "choices": [
+                {"index": 0, "delta": {"content": "\n\n" + text}, "finish_reason": "stop"}]}]
+        if self.shape == "gemini":
+            return [{"candidates": [{"index": 0, "finishReason": "STOP", "content": {
+                "role": "model", "parts": [{"text": "\n\n" + text}]}}]}]
+        return []
 
     # ---- shared ------------------------------------------------------------
 
@@ -104,6 +158,12 @@ class ApiEvents:
             raise OutputBlocked("AI tool arguments exceed the inspection limit")
         self.inputs[key] = pending
 
+    def _announce(self, key: tuple, call: dict) -> None:
+        """Keep a call's opening back: its name depends on its arguments."""
+        if len(self.calls) >= 128:
+            raise OutputBlocked("Unsupported AI tool arguments")
+        self.calls[key] = call
+
     # ---- Anthropic Messages --------------------------------------------------
 
     def _anthropic(self, data: dict) -> list[dict]:
@@ -127,10 +187,15 @@ class ApiEvents:
             field = "content_block" if kind == "content_block_start" else "delta"
             block = mapping(data.get(field))
             block_type = block.get("type")
-            if block_type in {"tool_use", "server_tool_use"}:
+            if block_type == "tool_use":
+                self._announce(key, data)
+                return [{"type": "ping"}]
+            if block_type == "server_tool_use":
                 return [self.filters.clean(data)]
             if block_type == "input_json_delta":
                 self._hold(key, block.get("partial_json"))
+                if key in self.calls:
+                    return [{"type": "ping"}]  # so that the client sees the stream is alive
                 data[field] = block | {"partial_json": ""}
                 return [data]
             if thinking_block(block):
@@ -146,16 +211,47 @@ class ApiEvents:
         if kind == "content_block_stop":
             out += self._flush([key])
             pending = self.inputs.pop(key, None)
-            if pending is not None:
+            call = self.calls.pop(key, None)
+            if call is not None:
+                out += self._anthropic_call(call, pending)
+            elif pending is not None:
                 self.filters.tool(parse(pending))
                 out.append({"type": "content_block_delta", "index": index,
                             "delta": {"type": "input_json_delta", "partial_json": pending}})
         if kind == "message_stop":
-            if self.inputs:
+            if self.inputs or self.calls:
                 raise OutputBlocked("AI tool input ended inside a content block")
             out += self._flush(list(self.streams))
             self.ended = True
         out.append(self.filters.clean(data))
+        return out
+
+    def _follow(self, item: dict) -> None:
+        """Keep account of which content block the client has open."""
+        kind = item["type"]
+        if kind == "message_start":
+            self.shape = "anthropic"
+        elif kind == "content_block_start":
+            index = item.get("index", 0)
+            self.block = (index, str(mapping(item.get("content_block")).get("type")))
+            self.blocks = index + 1
+        elif kind == "content_block_stop":
+            self.block = None
+
+    def _anthropic_call(self, start: dict, pending: str | None) -> list[dict]:
+        """A finished call: its opening and its arguments, or its refusal."""
+        block = mapping(start["content_block"])
+        if pending:
+            checked = self.filters.clean(block | {"input": parse(pending)})
+            if checked["name"] != block.get("name"):
+                pending = dumps(checked["input"])
+            block = checked | {"input": {}}
+        else:
+            block = self.filters.clean(block)
+        out = [start | {"content_block": block}]
+        if pending:
+            out.append({"type": "content_block_delta", "index": start.get("index", 0),
+                        "delta": {"type": "input_json_delta", "partial_json": pending}})
         return out
 
     # ---- OpenAI Responses ----------------------------------------------------
@@ -182,19 +278,34 @@ class ApiEvents:
                 if isinstance(value, str):
                     data[field] = self.filters.reasoning(value) if reasoning else self.filters.string(value)
                 return out + [data]
+        opened = ("item", data.get("output_index"))
         for prefix, field in RESPONSES_ARGUMENTS.items():
             key = ("arguments", prefix, data.get("item_id"), data.get("output_index"))
             if kind == prefix + ".delta":
                 self._hold(key, data.get("delta"))
                 data["delta"] = ""
-                return [data]
+                return [] if opened in self.calls else [data]
             if kind == prefix + ".done":
                 self.inputs.pop(key, None)
                 value = data.get(field)
                 if not isinstance(value, str):
                     return [data]
-                self.filters.tool(arguments_payload(value))
-                return [base | {"type": prefix + ".delta", "delta": value}, data]
+                error = self.filters.judge(arguments_payload(value))
+                name = None
+                if error is not None:
+                    name, notice = self.filters.refuse(error)
+                    data[field] = value = dumps(notice) if field == "arguments" else notice["refused"]
+                    if "name" in data:
+                        data["name"] = name
+                return self._open_item(opened, name) + [base | {"type": prefix + ".delta", "delta": value}, data]
+        item = data.get("item")
+        if isinstance(item, dict) and item.get("type") in CLIENT_CALLS:
+            if kind == "response.output_item.added":
+                self._announce(opened, data)
+                return []
+            if kind == "response.output_item.done":
+                data["item"] = self.filters.clean(item)
+                return self._open_item(opened, data["item"].get("name")) + [data]
         response = data.get("response")
         if isinstance(response, dict):
             # The response object echoes the request (instructions, input):
@@ -204,8 +315,20 @@ class ApiEvents:
                 response["output"] = self.filters.clean(output, "output")
             if kind in {"response.completed", "response.failed", "response.incomplete"}:
                 self.ended = True
+                # A call cut off before its arguments came is not handed over.
+                self.calls.clear()
+                self.inputs.clear()
             return [data]
         return [self.filters.clean(data)]
+
+    def _open_item(self, key: tuple, name: str | None) -> list[dict]:
+        """The held opening of a call, under the name it is released with."""
+        added = self.calls.pop(key, None)
+        if added is None:
+            return []
+        if name is not None:
+            added["item"]["name"] = name
+        return [self.filters.clean(added)]
 
     # ---- OpenAI Chat Completions ---------------------------------------------
 
@@ -229,22 +352,32 @@ class ApiEvents:
                 calls = delta.get("tool_calls")
                 if isinstance(calls, list):
                     for call in calls:
-                        call = mapping(call)
-                        function = call.get("function")
-                        if isinstance(function, dict) and isinstance(function.get("arguments"), str):
-                            self._hold(("chat", index, "call", call.get("index", 0)), function["arguments"])
-                            function["arguments"] = ""
+                        self._chat_call(("chat", index, "call", mapping(call).get("index", 0)), call)
+                    del delta["tool_calls"]
             if isinstance(choice.get("message"), dict):
                 choice["message"] = self.filters.clean(choice["message"], "message")
             if choice.get("finish_reason"):
                 out += self._flush([key for key in self.streams if key[:2] == ("chat", index)])
-                for key in [key for key in self.inputs if key[:3] == ("chat", index, "call")]:
-                    arguments = self.inputs.pop(key)
-                    self.filters.tool(arguments_payload(arguments))
-                    out.append({"id": data.get("id"), "object": "chat.completion.chunk", "choices": [{
-                        "index": index, "finish_reason": None,
-                        "delta": {"tool_calls": [{"index": key[3], "function": {"arguments": arguments}}]}}]})
+                for key in [key for key in self.calls if key[:3] == ("chat", index, "call")]:
+                    call = self.calls.pop(key)
+                    call["function"]["arguments"] = self.inputs.pop(key, "")
+                    checked = self.filters.clean({"type": "function"} | call)
+                    out.append({name: data[name] for name in ("id", "created", "model") if name in data} | {
+                        "object": "chat.completion.chunk", "choices": [{
+                            "index": index, "finish_reason": None, "delta": {"tool_calls": [checked]}}]})
         return out + [data]
+
+    def _chat_call(self, key: tuple, part: dict) -> None:
+        """Join one piece of a call: the first carries its name, the rest its arguments."""
+        if key not in self.calls:
+            self._announce(key, {"index": key[3], "function": {}})
+        call = self.calls[key]
+        function = part.get("function")
+        if isinstance(function, dict):
+            if isinstance(function.get("arguments"), str):
+                self._hold(key, function["arguments"])
+            call["function"] |= {k: v for k, v in function.items() if k != "arguments" and v is not None}
+        call |= {k: v for k, v in part.items() if k not in ("function", "index") and v is not None}
 
     # ---- Gemini ----------------------------------------------------------------
 
@@ -301,8 +434,18 @@ class ApiStream:
             self.events += 1
             if self.events > 100_000:
                 raise OutputBlocked("AI stream exceeds the event limit")
-            output.extend(self.event(event))
+            try:
+                output.extend(self.event(event))
+            except OutputBlocked as error:
+                error.released = bytes(output)
+                raise
         return bytes(output)
+
+    def withhold(self, error: OutputBlocked) -> bytes:
+        """The rest of the wire for a refused answer, or nothing (see ApiEvents)."""
+        items = self.api.withhold(error)
+        done = b"data: [DONE]\n\n" if items and self.api.shape == "chat" else b""
+        return b"".join(self.encode(item) for item in items) + done
 
     def finish(self) -> bytes:
         self.decoder.finish()
@@ -325,8 +468,13 @@ class ApiStream:
             if not self.lenient:
                 raise OutputBlocked("Unsupported AI response structure")
             return event.encode(dumps(self.api.generic.clean(document)))
+        kind = document.get("type")
         outputs = self.api.event(document)
+        if not outputs:
+            return b": held\n\n"  # a comment, so the client sees the stream is alive
         extra = b"".join(self.encode(item) for item in outputs[:-1])
+        if outputs[-1].get("type") != kind:  # another event took its place
+            return extra + self.encode(outputs[-1])
         return extra + event.encode(dumps(outputs[-1]))
 
     def encode(self, data: dict) -> bytes:

@@ -2110,6 +2110,8 @@ def test_block_reasons_read_in_the_familys_words():
     assert labels.why_text("language") == "bad language on the page"
     assert labels.why_text("ai:content") == "an AI answer that did not pass the filter"
     assert labels.why_text("ai:language") == "an AI answer with bad language"
+    assert labels.why_text("ai-call:language").startswith("bad language in something an AI tool")
+    assert labels.why_text("ai-call:content").endswith("did not pass the filter")
     assert labels.why_text("youtube:channel") == "not an approved channel"
     # A block the page's own script reported says so, and an empty reason stays empty.
     assert labels.why_text("content:nsfw", "page") == "the page reads as explicit (shown after it loaded)"
@@ -4403,5 +4405,18 @@ def test_ai_switch_defaults_on_and_uses_guardian_gate():
     row.set_active(False)
     assert len(calls) == 1
     win.client.set_filter_ai = lambda *args: calls.append(args)
+    calls[0]("approval")
+    assert calls[-1] == (user["uid"], False, "approval")
+
+
+def test_ai_coding_tools_switch_defaults_on_and_uses_guardian_gate():
+    page, win, user = _detail(mode="filtered")
+    row = _row_named(page, "Check what AI coding tools write")
+    assert row.get_active() and row.get_sensitive()
+    calls = []
+    page._gated = lambda work, message: calls.append(work)
+    row.set_active(False)
+    assert len(calls) == 1
+    win.client.set_filter_ai_tools = lambda *args: calls.append(args)
     calls[0]("approval")
     assert calls[-1] == (user["uid"], False, "approval")

@@ -299,6 +299,9 @@ class UserPolicy:
     # a site may have a daily time budget. Empty means off.
     calm: dict = field(default_factory=dict)
     filter_ai: bool = True
+    # Off lets the words in what an AI coding tool writes and runs through;
+    # its replies are still filtered (ai_proxy.py). Not for the guest.
+    filter_ai_tools: bool = True
     language_filter: str = "off"
     layout: str = DEFAULT_LAYOUT
     compositor: str = DEFAULT_COMPOSITOR
@@ -378,6 +381,8 @@ class UserPolicy:
             d["calm"] = self.calm
         if not self.filter_ai:
             d["filter_ai"] = False
+        if not self.filter_ai_tools:
+            d["filter_ai_tools"] = False
         if self.language_filter != "off":
             d["language_filter"] = self.language_filter
         if self.apps:
@@ -670,6 +675,7 @@ class Policy:
                     youtube=dict(u.get("youtube", {})),
                     calm=dict(u.get("calm", {})),
                     filter_ai=u.get("filter_ai", True),
+                    filter_ai_tools=u.get("filter_ai_tools", True),
                     language_filter=u.get("language_filter", "off"),
                     layout=u.get("layout", DEFAULT_LAYOUT),
                     compositor=u.get("compositor", DEFAULT_COMPOSITOR),

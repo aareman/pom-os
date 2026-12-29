@@ -22,12 +22,37 @@ class OutputBlocked(ValueError):
     """Generated output cannot be released under the account's policy.
 
     `reason` is the short machine-readable word the activity log carries:
-    "language", "content", "image" or "protocol".
+    "language", "content", "image" or "protocol". `field` is the tool
+    argument it was found in, `at` the character and `how` the way it was
+    written. None of them says what was found.
     """
 
-    def __init__(self, message: str, *, reason: str = "protocol") -> None:
+    def __init__(self, message: str, *, reason: str = "protocol", field: str = "",
+                 at: int | None = None, how: str = "") -> None:
         super().__init__(message)
-        self.reason = reason
+        self.reason, self.field, self.at, self.how = reason, field, at, how
+        self.released = b""  # checked output that was ready before the refusal
+
+    def describe(self) -> str:
+        """What was refused and where, in words that are safe to show."""
+        what = {"language": "a word on the language list",
+                "content": "text over the account's content level",
+                "image": "a picture that is not allowed"}.get(
+                    self.reason, "a reply the filter could not read")
+        if self.how:
+            what += f" ({self.how})"
+        if self.field:
+            what += f" in {self.field}"
+        if self.at is not None:
+            what += f", near character {self.at + 1}"
+        return what
+
+    def notice(self) -> str:
+        """What ends a refused answer. It stays in the conversation, so the
+        assistant reads it on its next turn and knows what to do differently."""
+        return ("[The rest of this answer was withheld by this account's content filter, which found "
+                f"{self.describe()}. To continue, say that part in plain, different words, without "
+                "repeating or disguising what was there, or leave it out.]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,8 +88,11 @@ class TextFilter:
         """
         if len(text) > MAX_TEXT_CHARS:
             raise OutputBlocked("AI text exceeds the inspection limit")
-        if self.policy.language == "block" and self.words.contains_any(text):
-            raise OutputBlocked("AI output blocked by language policy", reason="language")
+        if self.policy.language == "block":
+            found = self.words.locate(text)
+            if found:
+                raise OutputBlocked("AI output blocked by language policy", reason="language",
+                                    at=found[0], how=found[1])
         if score and self.policy.tolerance is not None \
                 and self.scorer.score(text).at_least(self.policy.tolerance):
             raise OutputBlocked("AI output blocked by content policy", reason="content")
@@ -139,7 +167,12 @@ class TextStream:
         # The language list: what is released has to read as it does with
         # what follows it, so a disguised word ("d a m n") that runs over
         # the cut waits until it is wholly on one side.
-        whole = self.clean(tail, score=False)
+        try:
+            whole = self.clean(tail, score=False)
+        except OutputBlocked as error:
+            if error.at is not None:  # counted from the start of the answer
+                error.at += self._size - len(tail)
+            raise
         if final:
             cleaned = whole
         elif cut:

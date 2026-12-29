@@ -166,7 +166,7 @@ def test_the_guardian_gate_covers_every_filter_weakening_method():
                 "DeleteProfile", "ApproveRequest", "AllowUrl", "BypassUrl", "GrantUrl",
                 "EditList", "SetUserAdmin",
                 "SetMediaLevel",
-                "SetFilterAI", "SetLanguageFilter", "SetYouTube", "SetCalm", "SetGuestConfig",
+                "SetFilterAI", "SetFilterAITools", "SetLanguageFilter", "SetYouTube", "SetCalm", "SetGuestConfig",
                 # Calmer feeds and a daily budget for the addictive sites
                 # (#179): a filter setting like the others.
                 "DisableGuardian",

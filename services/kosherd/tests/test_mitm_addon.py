@@ -2865,7 +2865,10 @@ def test_no_watchdog_when_systemd_is_not_watching(addon, monkeypatch):
 
 def test_ai_filter_requires_an_explicit_opt_out(addon, tmp_path):
     cache = addon.PolicyCache(_rules_file(tmp_path, {
-        "1001": {"rules": [], "filter_ai": False}, "1002": {"rules": []}}))
+        "1001": {"rules": [], "filter_ai": False}, "1002": {"rules": []},
+        "1003": {"rules": [], "filter_ai_tools": False}}))
+    assert not cache.filter_ai_tools_for(1003) and cache.filter_ai_for(1003)
+    assert all(cache.filter_ai_tools_for(uid) for uid in (1001, 1002, 4242, None))
     assert not cache.filter_ai_for(1001)
     assert cache.filter_ai_for(1002)
     assert cache.filter_ai_for(4242)

@@ -625,6 +625,11 @@
           }
         },
         "filter_ai": { "type": "boolean", "default": true },
+        "filter_ai_tools": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether the words in an AI coding tool's calls are checked. Its replies always follow filter_ai."
+        },
         "language_filter": {
           "enum": [
             "off",

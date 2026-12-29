@@ -991,6 +991,22 @@ class UserDetailPage(Adw.NavigationPage):
 
         ai.connect("notify::active", on_ai)
         group.add(ai)
+        if not user.get("guest"):
+            tools = Adw.SwitchRow(
+                title="Check what AI coding tools write",
+                active=user.get("filter_ai_tools", True),
+                subtitle="Read the files and commands a coding assistant writes for bad language. "
+                         "Turn this off for a developer it gets in the way of: replies are still filtered.",
+                sensitive=user["mode"] not in ("none", "unfiltered") and user.get("filter_ai", True))
+
+            def on_tools(row, _param):
+                enabled = row.get_active()
+                if enabled != user.get("filter_ai_tools", True):
+                    self._gated(lambda pw: self.win.client.set_filter_ai_tools(user["uid"], enabled, pw),
+                                "Checking AI coding tools on" if enabled else "Checking AI coding tools off")
+
+            tools.connect("notify::active", on_tools)
+            group.add(tools)
         for title, hint in (("Pictures and video", media_hint),
                             ("Covered pictures", cover_hint),
                             ("Bad language", language_hint)):

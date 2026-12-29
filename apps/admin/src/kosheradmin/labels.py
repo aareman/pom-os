@@ -301,6 +301,9 @@ def _why_text(why: str) -> str:
         return "the page reads as " + CONTENT_LEVEL_WORDS.get(rest, rest or "inappropriate")
     if kind == "language":
         return "bad language on the page"
+    if kind == "ai-call":
+        return ("bad language in something an AI tool tried to write or run" if rest == "language"
+                else "something an AI tool tried to write or run did not pass the filter")
     if kind == "ai":
         return ("an AI answer with bad language" if rest == "language"
                 else "an AI answer that did not pass the filter")
@@ -425,6 +428,8 @@ def change_sentence(event: dict, users_by_uid: dict | None = None) -> tuple[str,
         what = f"{who}: pictures → {MEDIA_SHORT.get(arg(1), arg(1)).lower()}"
     elif method == "SetFilterAI":
         what = f"{who}: AI answer filtering {'on' if arg(1) else 'off'}"
+    elif method == "SetFilterAITools":
+        what = f"{who}: checking what AI coding tools write {'on' if arg(1) else 'off'}"
     elif method == "SetLanguageFilter":
         what = f"{who}: {LANGUAGE_SHORT.get(arg(1), arg(1)).lower()}"
     elif method == "SetYouTube":
