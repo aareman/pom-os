@@ -11,6 +11,7 @@ redoing the motion system.
 |---|---|
 | `src/theme.ts` | Single source of truth for name, tagline, palette, fonts. Brand changes land here first. |
 | `src/compositions/` | Remotion compositions: `BrandSting`, `Teaser`, `Short`, `FeatureFilm`, `UpdateDrop`. |
+| `src/fonts.ts` | Loads the bundled fonts (Charis SIL and Inter, both OFL, from npm) so renders match on every machine. |
 | `src/components.tsx` | Shared backdrop, lockup, headings, feature chips, footage slots, end card. |
 | `public/branding/` | Copies of `branding/pom.svg`, wordmark and logo used by renders. Refresh with `sync-brand`. |
 | `scripts/render-blender.py` | CPU Blender draft of the 3D pomegranate-seed hero loop (primitives, brand palette). |
@@ -58,8 +59,8 @@ just -f promo/Justfile blender-preview
 
 - **Real now:** brand lockup from `branding/pom.svg` + `wordmark.svg`, palette
   from the POM OS branch, scene timing, typography, end card, copy direction.
-- **Placeholder:** every `FootageSlot` box (replace with `OffthreadVideo` /
-  `Img` using clean captures), the 3D hero loop (draft `render-blender.py`),
+- **Placeholder:** every `FootageSlot` box (replace with `Video` from
+  `@remotion/media`, or `Img`, using clean captures), the 3D hero loop (draft `render-blender.py`),
   music/voiceover (no audio wired yet).
 
 Note on Blender: the distro build here has no OpenImageDenoise, so the script

@@ -6,12 +6,13 @@ import {
   EndCard,
   FeatureChip,
   FootageSlot,
+  FootageSplit,
   Heading,
   Kicker,
   Reveal,
   Scene,
 } from '../components';
-import {brand, colors} from '../theme';
+import {brand, colors, fonts} from '../theme';
 
 const features = [
   {
@@ -67,28 +68,18 @@ export const Short: React.FC = () => {
           <Sequence key={f.title} from={start} durationInFrames={270}>
             <Backdrop tone={i % 2 === 0 ? 'light' : 'dark'} />
             <Scene tone={i % 2 === 0 ? 'light' : 'dark'}>
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: portrait ? 'column' : i % 2 === 0 ? 'row' : 'row-reverse',
-                  gap: height * 0.04,
-                  alignItems: 'center',
-                  width: '100%',
-                }}
-              >
-                <Reveal delay={4}>
+              <FootageSplit
+                footageSide={i % 2 === 0 ? 'left' : 'right'}
+                footage={
                   <FootageSlot
                     label={f.title.split(':')[0]}
                     note="Clean capture goes here"
                     dark={i % 2 !== 0}
                   />
-                </Reveal>
-                <Reveal delay={16} style={{width: portrait ? '92%' : '36%'}}>
-                  <div style={{display: 'flex', flexDirection: 'column', gap: height * 0.02}}>
-                    <FeatureChip index={String(i + 1)} title={f.title} detail={f.detail} />
-                  </div>
-                </Reveal>
-              </div>
+                }
+              >
+                <FeatureChip index={String(i + 1)} title={f.title} detail={f.detail} />
+              </FootageSplit>
             </Scene>
           </Sequence>
         );
@@ -105,6 +96,7 @@ export const Short: React.FC = () => {
           alignItems: 'flex-end',
           justifyContent: 'flex-end',
           padding: height * 0.02,
+          fontFamily: fonts.body,
           fontSize: height * 0.016,
           color: colors.plum,
           opacity: 0.45,

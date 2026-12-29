@@ -6,6 +6,7 @@ import {
   EndCard,
   FeatureChip,
   FootageSlot,
+  FootageSplit,
   Heading,
   Kicker,
   Reveal,
@@ -19,7 +20,6 @@ import {colors, fonts} from '../theme';
  */
 export const Teaser: React.FC<{portrait?: boolean}> = ({portrait = false}) => {
   const {height} = useVideoConfig();
-  const stack = portrait ? {gap: height * 0.03} : undefined;
 
   return (
     <AbsoluteFill>
@@ -33,7 +33,7 @@ export const Teaser: React.FC<{portrait?: boolean}> = ({portrait = false}) => {
           <Reveal delay={10}>
             <Heading tone="dark" align="center" maxWidth={portrait ? '95%' : '78%'}>
               A computer that follows
-              <br />
+              {portrait ? ' ' : <br />}
               your house rules.
             </Heading>
           </Reveal>
@@ -45,40 +45,35 @@ export const Teaser: React.FC<{portrait?: boolean}> = ({portrait = false}) => {
         </Scene>
       </Sequence>
 
-      {/* 4.5–11.5s: proof flashes */}
+      {/* 4.5–18.5s: proof flashes */}
       <Sequence from={135} durationInFrames={210}>
         <Backdrop tone="light" />
         <Scene>
-          <div style={{display: 'flex', flexDirection: portrait ? 'column' : 'row', gap: height * 0.035, alignItems: 'center', width: '100%'}}>
-            <Reveal delay={2}>
-              <FootageSlot label="Filtering" note="Real UI capture slot" />
-            </Reveal>
-            <Reveal delay={14} style={{width: portrait ? '92%' : '34%'}}>
-              <div style={{display: 'flex', flexDirection: 'column', ...stack}}>
-                <FeatureChip index="1" title="Filtering that reads the page" detail="Pictures, language and video judged on the machine." />
-              </div>
-            </Reveal>
-          </div>
+          <FootageSplit
+            footageDelay={2}
+            textDelay={14}
+            footage={<FootageSlot label="Filtering" note="Real UI capture slot" />}
+          >
+            <FeatureChip index="1" title="Filtering that reads the page" detail="Pictures, language and video judged on the machine." />
+          </FootageSplit>
         </Scene>
       </Sequence>
 
       <Sequence from={345} durationInFrames={210}>
         <Backdrop tone="light" />
         <Scene>
-          <div style={{display: 'flex', flexDirection: portrait ? 'column' : 'row', gap: height * 0.035, alignItems: 'center', width: '100%'}}>
-            <Reveal delay={14} style={{width: portrait ? '92%' : '34%'}}>
-              <div style={{display: 'flex', flexDirection: 'column', ...stack}}>
-                <FeatureChip index="2" title="Time limits that mean it" detail="A daily allowance and a weekly schedule per person." />
-              </div>
-            </Reveal>
-            <Reveal delay={2}>
-              <FootageSlot label="Time limits" note="Real UI capture slot" />
-            </Reveal>
-          </div>
+          <FootageSplit
+            footageSide="right"
+            footageDelay={2}
+            textDelay={14}
+            footage={<FootageSlot label="Time limits" note="Real UI capture slot" />}
+          >
+            <FeatureChip index="2" title="Time limits that mean it" detail="A daily allowance and a weekly schedule per person." />
+          </FootageSplit>
         </Scene>
       </Sequence>
 
-      {/* 11.5–15s: parent admin */}
+      {/* 18.5–22s: parent admin */}
       <Sequence from={555} durationInFrames={105}>
         <Backdrop tone="dark" />
         <Scene tone="dark">
@@ -98,7 +93,7 @@ export const Teaser: React.FC<{portrait?: boolean}> = ({portrait = false}) => {
         </Scene>
       </Sequence>
 
-      {/* 15–20s: end card */}
+      {/* 22–27s: end card */}
       <Sequence from={660} durationInFrames={150}>
         <Backdrop tone="light" />
         <EndCard cta="Version 1 is coming" />

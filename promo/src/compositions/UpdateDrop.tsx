@@ -1,7 +1,7 @@
 import React from 'react';
 import {AbsoluteFill, Sequence, useVideoConfig} from 'remotion';
-import {Backdrop, Body, EndCard, FeatureChip, FootageSlot, Heading, Kicker, Reveal, Scene} from '../components';
-import {colors} from '../theme';
+import {Backdrop, Body, EndCard, FeatureChip, FootageSlot, FootageSplit, Heading, Kicker, Reveal, Scene} from '../components';
+import {colors, fonts} from '../theme';
 
 export type UpdateDropProps = {
   version: string;
@@ -35,16 +35,19 @@ export const UpdateDrop: React.FC<UpdateDropProps> = ({
       <Sequence from={150} durationInFrames={540}>
         <Backdrop tone="light" />
         <Scene>
-          <div style={{display: 'flex', flexDirection: 'column', gap: height * 0.022, width: '78%'}}>
-            <Reveal>
-              <FootageSlot label="New in this update" note="30-second clip of the feature" />
-            </Reveal>
-            {items.slice(0, 3).map((item, i) => (
-              <Reveal key={item} delay={18 + i * 12}>
-                <FeatureChip index={String(i + 1)} title={item.split(' — ')[0]} detail={item.split(' — ')[1] ?? ''} />
-              </Reveal>
-            ))}
-          </div>
+          <FootageSplit
+            footageDelay={0}
+            textDelay={0}
+            footage={<FootageSlot label="New in this update" note="18-second clip of the feature" />}
+          >
+            <div style={{display: 'flex', flexDirection: 'column', gap: height * 0.022}}>
+              {items.slice(0, 3).map((item, i) => (
+                <Reveal key={item} delay={18 + i * 12}>
+                  <FeatureChip index={String(i + 1)} title={item.split(' — ')[0]} detail={item.split(' — ')[1] ?? ''} />
+                </Reveal>
+              ))}
+            </div>
+          </FootageSplit>
         </Scene>
       </Sequence>
 
@@ -59,6 +62,7 @@ export const UpdateDrop: React.FC<UpdateDropProps> = ({
           alignItems: 'flex-end',
           justifyContent: 'flex-end',
           padding: height * 0.02,
+          fontFamily: fonts.body,
           fontSize: height * 0.016,
           color: colors.plum,
           opacity: 0.45,

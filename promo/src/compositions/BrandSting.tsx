@@ -18,12 +18,15 @@ export const BrandSting: React.FC = () => {
   const {fps, height} = useVideoConfig();
 
   const markIn = spring({frame, fps, config: {damping: 18, stiffness: 90}});
-  const wipe = interpolate(frame, [0, 26], [0, 1], {extrapolateRight: 'clamp'});
-  const lockup = interpolate(frame, [38, 76], [0, 1], {
+  const wordmark = interpolate(frame, [14, 36], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
-  const tail = interpolate(frame, [86, 122], [0, 1], {
+  const wipe = interpolate(frame, [32, 58], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  const tail = interpolate(frame, [52, 80], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
@@ -42,14 +45,7 @@ export const BrandSting: React.FC = () => {
           gap: height * 0.035,
         }}
       >
-        <div
-          style={{
-            transform: `scale(${0.92 + markIn * 0.08})`,
-            opacity: markIn,
-          }}
-        >
-          <BrandLockup progress={lockup} heightRatio={0.42} />
-        </div>
+        <BrandLockup progress={markIn} wordmarkProgress={wordmark} heightRatio={0.42} />
         <div
           style={{
             width: `${wipe * 34}%`,

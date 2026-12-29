@@ -59,10 +59,12 @@ export const Backdrop: React.FC<{tone?: 'light' | 'dark'}> = ({tone = 'light'}) 
 /** The mark plus optional wordmark, sized for either 16:9 or 9:16 frames. */
 export const BrandLockup: React.FC<{
   progress: number;
+  /** Lets the wordmark follow the mark; by default they arrive together. */
+  wordmarkProgress?: number;
   showWordmark?: boolean;
   showSecondary?: boolean;
   heightRatio?: number;
-}> = ({progress, showWordmark = true, showSecondary = true, heightRatio = 0.42}) => {
+}> = ({progress, wordmarkProgress = 1, showWordmark = true, showSecondary = true, heightRatio = 0.42}) => {
   const {height, width} = useVideoConfig();
   const portrait = height > width;
   const markSize = height * (portrait ? heightRatio * 0.62 : heightRatio);
@@ -85,7 +87,15 @@ export const BrandLockup: React.FC<{
         style={{height: markSize, width: 'auto', objectFit: 'contain'}}
       />
       {showWordmark ? (
-        <div style={{display: 'flex', flexDirection: 'column', alignItems: portrait ? 'center' : 'flex-start'}}>
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: portrait ? 'center' : 'flex-start',
+            opacity: wordmarkProgress,
+            transform: `translateX(${portrait ? 0 : (1 - wordmarkProgress) * -height * 0.03}px)`,
+          }}
+        >
           <Img
             src={staticFile('branding/wordmark.svg')}
             style={{width: wordWidth, height: 'auto', objectFit: 'contain'}}
@@ -139,13 +149,13 @@ export const Heading: React.FC<{
   align?: 'left' | 'center';
   maxWidth?: string;
 }> = ({children, tone = 'light', align = 'left', maxWidth = '80%'}) => {
-  const {height} = useVideoConfig();
+  const {height, width} = useVideoConfig();
   return (
     <div
       style={{
         fontFamily: fonts.display,
         fontWeight: 700,
-        fontSize: height * 0.082,
+        fontSize: height * (height > width ? 0.06 : 0.082),
         lineHeight: 1.03,
         letterSpacing: '-0.02em',
         color: tone === 'light' ? colors.plumDeep : colors.creamBright,
@@ -203,7 +213,7 @@ export const Reveal: React.FC<{
   );
 };
 
-/** A labeled slot for a real screen recording, swapped in once captured. */
+/** A labeled slot for a real screen recording, swapped in once captured. Fills its parent's width. */
 export const FootageSlot: React.FC<{
   label: string;
   note?: string;
@@ -214,8 +224,9 @@ export const FootageSlot: React.FC<{
   return (
     <div
       style={{
-        width: portrait ? '86%' : '72%',
-        aspectRatio: portrait ? '9 / 16' : '16 / 10',
+        width: '100%',
+        // Square in portrait: a taller box leaves no room for the words below it.
+        aspectRatio: portrait ? '1 / 1' : '16 / 10',
         borderRadius: height * 0.024,
         border: `2px dashed ${dark ? 'rgba(255,241,223,0.4)' : 'rgba(96,39,63,0.35)'}`,
         background: dark ? 'rgba(255,241,223,0.08)' : 'rgba(255,255,255,0.45)',
@@ -248,6 +259,38 @@ export const FootageSlot: React.FC<{
       >
         {note}
       </div>
+    </div>
+  );
+};
+
+/** Footage beside its words, or above them in portrait. */
+export const FootageSplit: React.FC<{
+  footage: React.ReactNode;
+  children: React.ReactNode;
+  footageSide?: 'left' | 'right';
+  footageDelay?: number;
+  textDelay?: number;
+}> = ({footage, children, footageSide = 'left', footageDelay = 4, textDelay = 16}) => {
+  const {height, width} = useVideoConfig();
+  const portrait = height > width;
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: portrait ? 'column' : footageSide === 'left' ? 'row' : 'row-reverse',
+        gap: height * (portrait ? 0.03 : 0.04),
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: '100%',
+      }}
+    >
+      {/* The wrappers carry the widths: a percentage inside an unsized one collapses. */}
+      <Reveal delay={footageDelay} style={{flexShrink: 0, width: portrait ? '100%' : '60%'}}>
+        {footage}
+      </Reveal>
+      <Reveal delay={textDelay} style={portrait ? {width: '100%'} : {flex: 1, minWidth: 0}}>
+        {children}
+      </Reveal>
     </div>
   );
 };
@@ -294,6 +337,7 @@ export const FeatureChip: React.FC<{index: string; title: string; detail: string
             fontFamily: fonts.display,
             fontWeight: 700,
             fontSize: height * 0.034,
+            lineHeight: 1.15,
             color: colors.plumDeep,
           }}
         >
@@ -365,7 +409,7 @@ export const Scene: React.FC<{
   return (
     <AbsoluteFill
       style={{
-        padding: height * (portrait ? 0.07 : 0.06),
+        padding: portrait ? width * 0.07 : height * 0.06,
         paddingTop: height * (portrait ? 0.1 : 0.08),
         paddingBottom: height * (portrait ? 0.1 : 0.08),
         alignItems: align === 'center' ? 'center' : 'flex-start',

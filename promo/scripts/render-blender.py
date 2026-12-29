@@ -6,7 +6,7 @@ Usage:
         --width 960 --height 540 --samples 16
 
 Builds a stylised cut pomegranate from primitives in the POM OS palette:
-cream rind, ruby seed mosaic, small crown, slow turn and a breathing key light.
+cream rind, ruby seed mosaic, small crown, slow sway and a breathing key light.
 It is a replaceable placeholder for the final Baku/Blender hero shot.
 """
 import argparse
@@ -185,9 +185,11 @@ def main():
 
     parent.rotation_euler = (0, 0, 0)
     for frame in range(1, args.frames + 1):
-        t = (frame - 1) / max(args.frames - 1, 1)
-        parent.rotation_euler = (0, 0, math.radians(-5 + 10 * t))
-        key_data.energy = 38 + 14 * math.sin(t * math.pi * 2)
+        # One full cycle, stopping a frame short of the start, so it loops
+        # without a jump or a doubled frame.
+        phase = math.tau * (frame - 1) / args.frames
+        parent.rotation_euler = (0, 0, math.radians(5 * math.sin(phase)))
+        key_data.energy = 38 + 14 * math.sin(phase)
         scene.frame_set(frame)
         scene.render.filepath = os.path.join(out, f"pom-{frame:04d}.png")
         bpy.ops.render.render(write_still=True)

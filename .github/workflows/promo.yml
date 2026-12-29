@@ -1,0 +1,38 @@
+name: Promo videos
+
+# The promo project shares nothing with the image, so it is checked only
+# when it changes: the types, and one frame of every composition.
+
+on:
+  pull_request:
+    paths: ["promo/**", ".github/workflows/promo.yml"]
+  push:
+    branches: [master]
+    paths: ["promo/**", ".github/workflows/promo.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Promo renders
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: promo
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: promo/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Libraries for the headless browser
+        run: npx --yes playwright install-deps chromium
+      - name: One frame of each composition
+        run: |
+          for id in BrandSting Teaser-16x9 Teaser-9x16 Short-16x9 FeatureFilm-16x9 UpdateDrop; do
+            npx remotion still "$id" "out/$id.png" --frame=170 --scale=0.4
+          done

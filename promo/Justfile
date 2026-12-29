@@ -34,13 +34,13 @@ render-drop:
 # Low-res CPU draft of the 3D hero loop.
 blender-preview:
     blender -b --python scripts/render-blender.py -- \
-      --svg public/branding/pom.svg --out assets/blender/preview \
+      --out assets/blender/preview \
       --frames 24 --fps 30 --width 640 --height 360 --samples 8
 
 # Final 3D hero loop (1080p, CPU).
 blender:
     blender -b --python scripts/render-blender.py -- \
-      --svg public/branding/pom.svg --out assets/blender/hero \
+      --out assets/blender/hero \
       --frames 90 --fps 30 --width 1920 --height 1080 --samples 64
 
 # Encode a PNG sequence (from Blender) to H.264.
@@ -54,7 +54,8 @@ png-to-mp4 src out fps="30":
 normalize-audio in out:
     ffmpeg -y -i {{in}} -af "loudnorm=I=-14:TP=-1.5:LRA=11" {{out}}
 
-# Build a quick review contact sheet from a video.
+# Build a quick review contact sheet: 12 frames spread over the whole video.
 # usage: just contact-sheet out/short.mp4 out/short-sheet.png
 contact-sheet in out:
-    ffmpeg -y -i {{in}} -vf "fps=1/5,scale=480:-1,tile=4x3" -frames:v 1 {{out}}
+    duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 {{in}})"; \
+      ffmpeg -y -i {{in}} -vf "fps=12/$duration,scale=480:-1,tile=4x3" -frames:v 1 {{out}}

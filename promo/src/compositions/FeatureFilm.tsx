@@ -4,14 +4,14 @@ import {
   Backdrop,
   Body,
   EndCard,
-  FeatureChip,
   FootageSlot,
+  FootageSplit,
   Heading,
   Kicker,
   Reveal,
   Scene,
 } from '../components';
-import {colors} from '../theme';
+import {colors, fonts} from '../theme';
 
 const chapters = [
   {kicker: '01 · Filtering', title: 'It reads the page', detail: 'Local HTTPS inspection, word lists, picture covering, video frames and YouTube limits. No account, no subscription.'},
@@ -22,10 +22,9 @@ const chapters = [
   {kicker: '06 · Updates', title: 'A way forward and a way back', detail: 'Stable and Edge channels, app updates, rollback, and an immutable Fedora base.'},
 ];
 
-/** Long-form feature walkthrough (~3:20): sting, chapter cards + capture slots, end card. */
+/** Long-form feature walkthrough (~3:04): sting, chapter cards + capture slots, end card. */
 export const FeatureFilm: React.FC = () => {
-  const {height, width} = useVideoConfig();
-  const portrait = height > width;
+  const {height} = useVideoConfig();
   const chapterFrames = 840;
   return (
     <AbsoluteFill>
@@ -42,29 +41,20 @@ export const FeatureFilm: React.FC = () => {
         <Sequence key={c.kicker} from={180 + i * chapterFrames} durationInFrames={chapterFrames}>
           <Backdrop tone={i % 2 === 0 ? 'dark' : 'light'} />
           <Scene tone={i % 2 === 0 ? 'dark' : 'light'}>
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: portrait ? 'column' : 'row',
-                gap: height * 0.04,
-                alignItems: 'center',
-                width: '100%',
-              }}
-            >
-              <Reveal delay={4}>
+            <FootageSplit
+              textDelay={18}
+              footage={
                 <FootageSlot label={c.kicker.split('· ')[1]} note="Chapter capture goes here" dark={i % 2 === 0} />
-              </Reveal>
-              <Reveal delay={18} style={{width: portrait ? '92%' : '38%'}}>
-                <div style={{display: 'flex', flexDirection: 'column', gap: height * 0.022}}>
-                  <Kicker tone={i % 2 === 0 ? 'dark' : 'light'}>{c.kicker}</Kicker>
-                  <Heading tone={i % 2 === 0 ? 'dark' : 'light'} maxWidth="100%">
-                    {c.title}
-                  </Heading>
-                  <Body tone={i % 2 === 0 ? 'dark' : 'light'}>{c.detail}</Body>
-                  <FeatureChip index={String(i + 1)} title="Chapter marker" detail="Drop the recorded walkthrough into the adjacent slot." />
-                </div>
-              </Reveal>
-            </div>
+              }
+            >
+              <div style={{display: 'flex', flexDirection: 'column', gap: height * 0.022}}>
+                <Kicker tone={i % 2 === 0 ? 'dark' : 'light'}>{c.kicker}</Kicker>
+                <Heading tone={i % 2 === 0 ? 'dark' : 'light'} maxWidth="100%">
+                  {c.title}
+                </Heading>
+                <Body tone={i % 2 === 0 ? 'dark' : 'light'}>{c.detail}</Body>
+              </div>
+            </FootageSplit>
           </Scene>
         </Sequence>
       ))}
@@ -80,6 +70,7 @@ export const FeatureFilm: React.FC = () => {
           alignItems: 'flex-end',
           justifyContent: 'flex-end',
           padding: height * 0.02,
+          fontFamily: fonts.body,
           fontSize: height * 0.016,
           color: colors.plum,
           opacity: 0.45,
