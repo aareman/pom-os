@@ -27,9 +27,9 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib
 
 from . import (BUS_NAME, OBJECT_PATH, access, appaccess, appkinds, apps, auth,
-               keyboard, onepassword, policy as policy_mod, syncthing, urlrules, ytsearch,
-               nft)
-from .apply import apply_policy
+               keyboard, onepassword, policy as policy_mod, powersave, syncthing,
+               urlrules, ytsearch, nft)
+from .apply import apply_policy, write_mitm_rules
 from .apps import AppError
 from .guardian import SHARED, AccountPassword, Guardian, GuardianError, approvers
 from .policy import INSPECTED_MODES, PROXIED_MODES, MODES, Policy, PolicyError, UserPolicy
@@ -313,6 +313,7 @@ class Daemon:
             write=self._write_wifi_sign_in, tell=self._emit_wifi_sign_in,
             refused=wifiportal.refused_for_everybody)
         self._wifi_wanted = threading.Event()
+        self._battery_saver: bool | None = None
         # Whose keyd config is in force: the active session's (keyboard.py).
         self.keyboards = keyboard.Keyboards()
         # A Syncthing install re-renders the ruleset before its service
@@ -454,7 +455,28 @@ class Daemon:
             "org.freedesktop.systemd1", "org.freedesktop.DBus.Properties",
             "PropertiesChanged", KEYD_UNIT_PATH, None,
             Gio.DBusSignalFlags.NONE, self._keyd_unit_changed, None)
+        # Battery saver switches picture filtering from the detector to
+        # hiding every picture; follow the desktop's power profile live.
+        for name, path, _iface in powersave.BUSES:
+            connection.signal_subscribe(
+                name, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                path, None, Gio.DBusSignalFlags.NONE,
+                self._power_profile_changed, None)
+        self._battery_saver = powersave.saver_enabled(connection)
         self._refresh_keyboard()
+
+    def _power_profile_changed(self, _conn, _sender, _path, _iface, _signal,
+                               _params, _data) -> None:
+        current = powersave.saver_enabled(getattr(self, "connection", None))
+        if current == getattr(self, "_battery_saver", None):
+            return
+        self._battery_saver = current
+        log.info("power profile: battery saver %s; updating the filter's picture policy",
+                 "on" if current else "off")
+        try:
+            write_mitm_rules(self.policy, battery_saver=current)
+        except Exception:  # noqa: BLE001 - the next apply or profile change retries
+            log.exception("could not update the proxy rules for battery saver")
 
     def _keyd_unit_changed(self, _conn, _sender, _path, _iface, _signal, params, _data) -> None:
         """keyd's unit changed state. Up again means its config directory

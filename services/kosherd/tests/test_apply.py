@@ -516,6 +516,25 @@ def test_a_media_level_alone_reaches_the_proxy(tmp_path, monkeypatch):
     assert rules_written(tmp_path)["1001"]["media_level"] == "all"
 
 
+def test_battery_saver_tells_the_proxy_to_block_pictures_without_the_detector(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(apply_mod, "MITM_DIR", tmp_path / "mitm")
+    monkeypatch.setattr(apply_mod, "MITM_RULES_PATH", tmp_path / "mitm" / "rules.json")
+    monkeypatch.setattr(apply_mod, "SEARCH_DIR", tmp_path / "search")
+    monkeypatch.setattr(apply_mod, "SEARCH_POLICY_PATH",
+                        tmp_path / "search" / "policy.json")
+    monkeypatch.setattr(apply_mod, "search_uid", lambda: 987, raising=False)
+    policy = Policy(users=[
+        UserPolicy(uid=1001, username="a", mode="filtered", media_level="immodest"),
+        UserPolicy(uid=1002, username="b", mode="whitelist"),
+    ])
+    write_mitm_rules(policy, battery_saver=True)
+    doc = rules_written(tmp_path)
+    assert doc["1001"]["battery_saver"] is True
+    assert doc["1001"]["media_level"] == "immodest"
+    assert "battery_saver" not in doc["1002"]
+
+
 def test_youtube_settings_alone_reach_the_proxy(tmp_path, monkeypatch):
     monkeypatch.setattr(apply_mod, "MITM_DIR", tmp_path / "mitm")
     monkeypatch.setattr(apply_mod, "MITM_RULES_PATH", tmp_path / "mitm" / "rules.json")
