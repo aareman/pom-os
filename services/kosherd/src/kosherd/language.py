@@ -43,6 +43,40 @@ HEBREW_FINALS = {"כ": "כך", "ך": "כך", "מ": "מם", "ם": "מם", "נ": "
 # wildcard has to stand FOR a letter rather than be deleted — an earlier
 # version folded it away and then f*ck no longer matched fuck at all.
 WILDCARDS = "*#"
+# The same two characters are also markup: a comment's or a heading's #, a
+# bullet, *emphasis*, **bold**. Read as hidden letters, "# " and a short
+# ordinary word made a listed one, and one such comment refused a whole
+# tool call from an AI assistant. These find the markers that hide nothing;
+# _hide_markup takes them out of the text the patterns see.
+#
+# Emphasis: a run of asterisks that opens before a word, and the same run
+# closing after one on the same line. An asterisk inside a word (f*ck)
+# neither opens nor closes, so a disguise inside bold text is still seen.
+# Bounded, so a line of unclosed markers costs no more than its length.
+_EMPHASIS = re.compile(
+    r"(?<![\w*#$@])(\*{1,3})(?=[*#]?[^\s*#])([^\n]{0,400}?[^\s*#])(\1)"
+    r"(?![\w*#]|[.\-]\w)")
+# A run with no letter before it: a comment, a heading, a bullet. The last
+# marker, right against three letters or more, may be a hidden first letter
+# and stays, and so does one padded on both sides inside a word (f.*.k).
+_LEADING = re.compile(
+    r"(?<![\w*#$@])(?![*#][^\W\d_]{3})(?!(?<=\w[.\-])[*#]+[.\-]\w)"
+    r"(?:[*#]+(?=[*#][^\W\d_]{3})|[*#]+)")
+# What a marker becomes: not a letter, not padding, and one character long,
+# so that every position still lines up with the original text.
+_HIDDEN = "\0"
+
+
+def _hide_markup(text: str) -> str:
+    """The text with its comment, list and emphasis markers blanked out."""
+    if "*" not in text and "#" not in text:
+        return text
+    if "*" in text:
+        text = _EMPHASIS.sub(
+            lambda m: _HIDDEN * len(m[1]) + m[2] + _HIDDEN * len(m[3]), text)
+    return _LEADING.sub(lambda m: _HIDDEN * len(m[0]), text)
+
+
 # Padding between letters (f.u.c.k, f-u-c-k). Bounded, so a match cannot
 # run across a whole sentence. A vowel point or an accent between letters
 # is not padding but is not a letter either: a pointed זוֹנָה is the same
@@ -252,7 +286,13 @@ class Wordlist:
             return self._match_case(match.group(0), self.replacements[word])
 
         for pattern in self._applicable(text):
-            text = pattern.sub(swap, text)
+            # Matched with the markup hidden, replaced in the text itself.
+            pieces, end = [], 0
+            for match in pattern.finditer(_hide_markup(text)):
+                pieces += text[end:match.start()], swap(match)
+                end = match.end()
+            if pieces:
+                text = "".join(pieces) + text[end:]
         return text, count
 
     def contains_any(self, text: str) -> bool:
@@ -270,6 +310,7 @@ class Wordlist:
     def _hits(self, text: str):
         if not self._patterns or not text:
             return
+        text = _hide_markup(text)
         for pattern in self._applicable(text):
             for match in pattern.finditer(text):
                 word = self._matched_word(match)
