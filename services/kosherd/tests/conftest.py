@@ -8,9 +8,17 @@ field passed in CI and failed on the developer's own computer with
 Every test validates against the bundled copy instead.
 """
 
+import os
+
 import pytest
 
 from kosherd import policy as policy_mod
+from kosherd import textscan as textscan_mod
+
+# The web filter reads pages' words in worker processes (textscan.py). The
+# tests that judge pages run that same work in the test's own process, so
+# each test does not start a pool; test_textscan.py runs the real workers.
+os.environ.setdefault(textscan_mod.INLINE_ENV, "1")
 
 
 @pytest.fixture(autouse=True)

@@ -7,6 +7,7 @@ filters, runs the same word list over what the page adds and sends the
 words the page adds back to be judged by the same scorer.
 """
 
+import asyncio
 import json
 import re
 import shutil
@@ -129,7 +130,7 @@ def test_other_reserved_methods_are_not_ours(addon):
 def test_the_script_is_injected_into_a_page_that_is_let_through(addon):
     filt = _filter(addon, language="substitute", media="immodest")
     flow = _flow(html="<html><head><title>t</title></head><body><p>A plain page about socks.</p></body></html>")
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
     text = flow.response.text
     tag = re.search(r"<script [^>]*></script></head>", text).group(0)
     assert re.search(r'src="/__kosheros__/filter.js\?v=[a-f0-9]+" data-kosheros-language="substitute" data-kosheros-judge="1" ', tag)
@@ -140,14 +141,14 @@ def test_the_script_is_injected_into_a_page_that_is_let_through(addon):
 def test_language_only_when_pictures_are_not_judged(addon):
     filt = _filter(addon, language="block", media="none")
     flow = _flow(html="<html><body>Socks.</body></html>")
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
     assert 'data-kosheros-language="block" data-kosheros-judge="0"' in flow.response.text
 
 
 def test_nothing_is_injected_when_there_is_nothing_to_do(addon):
     filt = _filter(addon, language="off", media="none")
     flow = _flow(html="<html><body>Socks.</body></html>")
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
     assert "__kosheros__" not in flow.response.text
 
 
@@ -155,7 +156,7 @@ def test_a_blocked_page_carries_no_script(addon):
     filt = _filter(addon, language="substitute", media="immodest")
     flow = _flow(html="<html><body>Lingerie sale: bras, panties, thongs, bralettes, "
                       "corsets and intimate apparel. Sexy babydoll and negligee sets.</body></html>")
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
     assert flow.response.status_code == 403
     assert b"__kosheros__/filter.js" not in flow.response.content
 
@@ -164,18 +165,18 @@ def test_a_page_with_a_script_nonce_gets_it_on_the_tag(addon):
     filt = _filter(addon, language="substitute", media="none")
     flow = _flow(html="<html><head></head><body>Socks.</body></html>",
                  response_headers={"content-security-policy": "script-src 'nonce-abc123' 'strict-dynamic'"})
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
     assert 'nonce="abc123"' in flow.response.text
 
 
 def test_injection_is_idempotent_and_only_for_html(addon):
     filt = _filter(addon, language="substitute", media="none")
     flow = _flow(html='<html><body><script src="/__kosheros__/filter.js"></script></body></html>')
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
     assert flow.response.text.count("filter.js") == 1
     flow = _flow(html='{"a": 1}')
     flow.response.headers["content-type"] = "application/json"
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
     assert "__kosheros__" not in flow.response.text
 
 
@@ -196,7 +197,7 @@ def _scripts(html: str) -> list[str]:
 def test_the_tag_goes_before_the_real_head_not_one_inside_a_script(addon):
     filt = _filter(addon, language="substitute", media="immodest")
     flow = _flow("https://teams.live.com/v2/", html=TEAMS_SHELL)
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
     text = flow.response.text
     assert flow.response.status_code == 200
     tag = re.search(r'<script src="/__kosheros__/filter.js\?v=[a-f0-9]+"[^>]*></script>', text).group(0)
@@ -229,7 +230,7 @@ def test_a_page_that_ends_inside_a_script_is_left_alone(addon):
     filt = _filter(addon, language="substitute", media="none")
     html = "<html><head><script>var t = '</head>';"
     flow = _flow(html=html)
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
     assert flow.response.text == html
 
 
@@ -241,7 +242,7 @@ def test_data_sent_as_html_is_left_as_it_came(addon):
     for data in ("TFyFcm1vS1CQg5dwcGSGmJigoIqSdmR1WJx/lIqWamybl56ffKKkkZa0p7WC5Q==", "ok"):
         flow = _flow(url="https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/fo/x",
                      method="POST", html=data)
-        filt._filter_page(flow, 1001)
+        asyncio.run(filt._filter_page(flow, 1001))
         assert flow.response.text == data
         assert "x-kosheros-page" not in flow.response.headers
 
@@ -251,7 +252,7 @@ def test_a_page_after_a_byte_order_mark_or_white_space_still_gets_the_script(add
     for page in ("\ufeff<!DOCTYPE html><html><body>Socks.</body></html>",
                  "\n\n  <!-- built --><html><body>Socks.</body></html>"):
         flow = _flow(html=page)
-        filt._filter_page(flow, 1001)
+        asyncio.run(filt._filter_page(flow, 1001))
         assert "__kosheros__/filter.js" in flow.response.text
 
 
@@ -481,3 +482,18 @@ def test_with_the_language_filter_off_only_judging_happens(addon, tmp_path):
         capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     assert out.stdout.splitlines() == ["Plain words", "judged: Plain words"]
+
+
+def test_a_page_that_could_not_be_read_is_refused(addon):
+    filt = _filter(addon)
+
+    class Broken:
+        async def scan_page(self, *_args):
+            raise addon.textscan_mod.ScanFailed()
+
+    filt._text_scanner_obj = Broken()
+    blocked = []
+    filt._block = lambda flow, url, because, why="": blocked.append(why)
+    flow = _flow(html="<html><body><p>Bread and trains.</p></body></html>")
+    asyncio.run(filt._filter_page(flow, 1001))
+    assert blocked == ["unchecked"]

@@ -1,0 +1,112 @@
+"""Pages' words are read in worker processes, off the filter's event loop.
+
+The lists here are made-up words, so the tests show the plumbing (the
+same answers in a worker as inline, a deadline, a stuck worker replaced)
+without any real list entry.
+"""
+
+import asyncio
+import time
+
+import pytest
+
+from kosherd import content as content_mod
+from kosherd import language as language_mod
+from kosherd import textscan
+
+TOP = list(content_mod.SEVERITY)[-1]
+
+
+def _lists():
+    scorer = content_mod.Scorer({"zorblat": (TOP, 30)})
+    wordlist = language_mod.Wordlist({"fizzwop": "kind"})
+    return scorer, wordlist
+
+
+PAGE = "<html><head><title>Notes</title></head><body><p>a zorblat here</p></body></html>"
+WORDY = "<html><body><p>what a fizzwop day</p></body></html>"
+
+
+def _scanner(**kw):
+    scorer, wordlist = _lists()
+    return textscan.TextScanner(scorer, wordlist, inline=False, **kw)
+
+
+def test_a_worker_reads_a_page_as_the_filter_would():
+    scanner = _scanner()
+    try:
+        scan = asyncio.run(scanner.scan_page(PAGE, "substitute", True, 200_000))
+        inline = textscan.scan_page(*_lists(), PAGE, "substitute", True, 200_000)
+        assert scan == inline
+        assert scan.verdict is not None
+    finally:
+        scanner.close()
+
+
+def test_a_worker_cleans_listed_words_and_block_mode_stops_early():
+    scanner = _scanner()
+    try:
+        cleaned = asyncio.run(scanner.scan_page(WORDY, "substitute", False, 200_000))
+        assert cleaned.language and cleaned.count == 1
+        assert "kind day" in cleaned.cleaned and cleaned.verdict is None
+        blocked = asyncio.run(scanner.scan_page(WORDY, "block", True, 200_000))
+        assert blocked.language and blocked.cleaned is None and blocked.verdict is None
+    finally:
+        scanner.close()
+
+
+def test_the_loop_keeps_running_while_a_page_is_read():
+    # The scan itself is made slow; the loop must still get its turns.
+    scanner = _scanner()
+    gaps = []
+
+    async def main():
+        async def ticker():
+            last = time.perf_counter()
+            while True:
+                await asyncio.sleep(0.01)
+                now = time.perf_counter()
+                gaps.append(now - last)
+                last = now
+
+        tick = asyncio.create_task(ticker())
+        await scanner.scan_page("<title>x " * 22_000 + PAGE * 200, "off", True, 2_000_000)
+        tick.cancel()
+
+    try:
+        asyncio.run(main())
+    finally:
+        scanner.close()
+    assert gaps and max(gaps) < 0.5
+
+
+def _sleep_forever(*_args):
+    time.sleep(60)
+
+
+def test_a_stuck_scan_times_out_and_the_next_one_gets_a_fresh_worker():
+    scanner = _scanner(timeout=1.0, workers=1)
+    try:
+        with pytest.raises(textscan.ScanTimeout):
+            asyncio.run(scanner._run(_sleep_forever, None, "x"))
+        started = time.perf_counter()
+        scan = asyncio.run(scanner.scan_page(PAGE, "off", True, 200_000))
+        assert scan == textscan.scan_page(*_lists(), PAGE, "off", True, 200_000)
+        assert time.perf_counter() - started < 30
+    finally:
+        scanner.close()
+
+
+def _die(*_args):
+    import os
+    os._exit(1)
+
+
+def test_a_worker_that_keeps_dying_is_reported_as_a_failed_scan():
+    scanner = _scanner(workers=1)
+    try:
+        with pytest.raises(textscan.ScanFailed):
+            asyncio.run(scanner._run(_die, None))
+        assert asyncio.run(scanner.scan_page(PAGE, "off", True, 200_000)).verdict
+    finally:
+        scanner.close()
