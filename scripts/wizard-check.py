@@ -15,7 +15,7 @@ boot verifies.
 """
 import os, pty, signal, subprocess, sys, tempfile, time
 signal.alarm(40)
-sys.path.insert(0, "kosherd/src")
+sys.path.insert(0, "services/kosherd/src")
 
 import json
 record_dir = tempfile.TemporaryDirectory(prefix="kosher-wizard-check-")
@@ -110,7 +110,7 @@ steps = [
     (b"Full name",           "Boot Test"),
     (b"Password: ",          "boot-test-pw-1"),
     (b"Confirm password: ",  "boot-test-pw-1"),
-    (b"guardian password",   "n"),
+    (b"Guardian [1]: ",      "1"),
 ]
 if ENCRYPTED:
     steps += [

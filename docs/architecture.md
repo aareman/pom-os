@@ -50,12 +50,16 @@ prompt, so desktop components do not pop a password dialog nothing could
 satisfy.
 
 The one privileged surface is **kosherd**, a root daemon with a D-Bus API.
-Members of the `kosher-admin` group hold its `org.kosherlinux.*` polkit
-actions from their own signed-in session, so an administrator is never
-asked for a password to manage accounts, install apps, connect Wi-Fi or
-apply updates. On any other account those actions ask for an
-administrator's password once, through GNOME's own polkit agent, and the
-daemon keeps a sliding session so nothing prompts again that sitting.
+For ordinary actions, the signed-in administrator can use the app directly.
+Other accounts unlock it with an administrator's password through polkit.
+The daemon keeps this unlock on the calling D-Bus connection.
+
+**Protected changes** also require a fresh system prompt for each operation,
+even for a signed-in administrator with POM OS Admin open. Check the operation
+and cancel unexpected prompts. This applies to Admin, `kosherctl` and direct
+D-Bus calls. Without a suitable polkit agent the change is refused. Root
+retains its existing system maintenance exemption from polkit. Guardian
+requirements still apply to root.
 
 A short list of everyday settings is granted back to administrators without
 a prompt, time zone, language, device name, joining a Wi-Fi network,
@@ -65,15 +69,50 @@ ever reaching services, packages or the image.
 The daemon leans on the services that already exist, accountsservice,
 Flatpak, bootc and NetworkManager, rather than reimplementing them.
 
-**The guardian password.** Optionally, every call that weakens the filter
-needs a second password on top, meant for the other spouse: changing an
-account's mode, its sites, rules, categories, pictures, language, YouTube,
+**The guardian.** Optionally, every call that weakens the filter or could get
+round it needs a second person's approval: creating, adopting or removing an
+account and resetting its password; changing an account's mode, its sites, rules, categories, pictures, language, YouTube,
 time limits or ports beyond the web; putting an account in a group or
 changing the group; editing a list; approving a request; opening the store
-or changing app blocks; the guest account; ad blocking; the update channel;
+or changing app blocks; approving an app; Wi-Fi sign-in; the guest account; ad blocking; the update channel;
 going back to the previous version; enrolling in or leaving a portal; making someone an administrator; and
-turning the guardian off. It is stored as a yescrypt hash and rate limited, five tries
-and then a fifteen-minute lockout.
+changing the guardian or turning it off.
+
+There are two kinds, set in the setup wizard, under Protection and then
+Guardian in POM OS Admin, or with `kosherctl guardian`:
+
+- **A guardian password** belongs to no account, for a guardian who does not
+  use the computer. Every administrator needs it. It is stored as a yescrypt
+  hash.
+- **A guardian account** is another administrator, who approves with their own
+  login password. kosherd checks it against `/etc/shadow`, so there is no
+  second copy. One-way, the guardian approves one administrator's changes and
+  makes their own alone. Two-way, two administrators approve each other's.
+
+With a guardian account, a caller who is not one of the two needs every
+guardian's approval. That includes another administrator, root, and a family
+member's account where POM OS Admin was unlocked with an administrator's
+password, because polkit does not say whose password was typed.
+
+Guardian approval covers the same connection for fifteen minutes after
+the last protected change. Closing that connection ends its approval.
+A new `kosherctl` process cannot borrow approval from Admin or a previous
+command. Enter the Guardian password at the terminal prompt. Passing it in
+a command argument is disabled for changes after setup. This separates
+clients but cannot establish who typed a command or isolate an agent that
+already has root access.
+Changing the guardian itself always takes an approval of its own. Five wrong
+passwords lock that guardian out for fifteen minutes. Setting up a guardian
+account takes the login password of the other administrator as their
+agreement. While the arrangement stands, neither account can be removed or
+stop being an administrator.
+
+A guardian who forgets their password cannot approve anything, and nobody
+else on the computer can reset it.
+
+The boot menu password is a way round the guardian. The wizard uses the
+guardian's password for it unless another is typed. When a guardian is added
+later, the guardian should choose a new one.
 
 ## Two planes of enforcement
 
@@ -111,8 +150,22 @@ The same browser policies disable Encrypted ClientHello, including its
 GREASE offer, because these modes must see the requested hostname.
 Rootless containers do not
 escape any of this: a user's network namespace reaches the host through an
-ordinary process owned by that user, so the uid rules still match. A
-captive-portal window, for hotel and airport Wi-Fi, permits only HTTP and
+ordinary process owned by that user, so the uid rules still match.
+
+Hotel and airport Wi-Fi answers every request with a sign-in page until
+somebody signs in. When the network changes, kosherd checks whether the
+internet answers (`wifiportal.py`). If it does not, kosherd asks the network's
+own resolver for one fixed address and follows the answer to the sign-in page.
+The names on that page are then looked up at the network's resolver, and the
+proxy lets them be at a private address. Nothing else changes: each account's
+filter still reads the page, categories blocked for everybody are refused, and
+an account limited to approved sites has the page read in full under the
+strictest settings, because the network chooses the page's name. The
+exception ends when the internet answers, when the computer leaves the
+network, or after twenty minutes in any hour.
+
+An administrator can also open a captive-portal window for one account, for
+a network where that does not work. It permits only HTTP and
 HTTPS for at most ten minutes; DNS continues through the local resolver.
 Connections admitted by that exception are marked so they cannot stay
 open beyond its expiry. Other protocols keep the account's usual limits.
@@ -309,7 +362,7 @@ looser policy being replayed at it. The device never signs and never holds
 a private key, so a stolen device cannot forge policy for another one.
 
 Sync is outbound only, every fifteen minutes, so no family machine opens
-an inbound port. Enrolling and unenrolling take the guardian password.
+an inbound port. Enrolling and unenrolling take the guardian's approval.
 Losing the portal does not unlock a device: the last applied policy keeps
 being enforced.
 
@@ -324,7 +377,7 @@ before this switch existed keeps Tailscale on.
 
 Once it is on, the administrator signs the computer in on the same page.
 The daemon starts the sign-in and the page shows the address to open, on
-this computer or a phone. Signing in takes the guardian password, because it puts the
+this computer or a phone. Signing in takes the guardian's approval, because it puts the
 computer on a network with other machines that every account can then
 reach. Signing out does not. `kosherctl advanced tailscale on|off` and
 `kosherctl tailscale` do the same from a terminal.
@@ -388,7 +441,7 @@ all.
 The installer creates no users and asks no passwords. On first boot a
 kiosk session runs the setup wizard instead of the login screen, so the
 machine cannot be used before it is configured. The wizard sets the time
-zone, creates the administrator, optionally sets the guardian password and
+zone, creates the administrator, optionally sets up a guardian and
 a boot-menu password, and shows the firmware checklist POM OS cannot enforce itself:
 a firmware password, USB and network boot off, Secure Boot kept on.
 Finishing writes a stamp, disables the unit and starts the login screen.

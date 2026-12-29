@@ -1,15 +1,24 @@
-/* The front page's three moving parts. Loaded only by the home template.
+/* The front page's two moving parts. Loaded only by the home template.
  *
  * 1. A reveal as each section arrives, once, and never if the reader has
  *    asked for less motion.
- * 2. A slow drift on the painting while the hero scrolls away.
- * 3. The group chooser, which draws the same card the admin app draws:
+ * 2. The group chooser, which draws the same card the admin app draws:
  *    every line is one of four groups a family might make (the sample
  *    family's), not a mock-up, and the
- *    blue/amber dot means what it means in the app.
+ *    ruby/amber dot means what it means in the app.
  */
 (function () {
   "use strict";
+
+  // A full-size image should match the currently visible screenshot.
+  var previews = document.querySelectorAll(".ko-zoom");
+  previews.forEach(function (link) { link.dataset.light = link.href; });
+  function syncPreviews() {
+    var dark = document.body.dataset.mdColorScheme === "slate";
+    previews.forEach(function (link) { link.href = dark ? link.dataset.dark : link.dataset.light; });
+  }
+  syncPreviews();
+  new MutationObserver(syncPreviews).observe(document.body, { attributeFilter: ["data-md-color-scheme"] });
 
   var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -39,25 +48,6 @@
     window.addEventListener("load", settle);
     window.addEventListener("resize", settle);
     settle();
-  }
-
-  /* --------------------------------------------------------- parallax */
-
-  var art = document.querySelector(".ko-hero__art img");
-  if (art && !calm.matches) {
-    var pending = false;
-    var drift = function () {
-      pending = false;
-      var y = window.pageYOffset || document.documentElement.scrollTop;
-      if (y > window.innerHeight * 1.4) return;
-      art.style.setProperty("--par", (y * 0.18).toFixed(1) + "px");
-    };
-    window.addEventListener("scroll", function () {
-      if (pending) return;
-      pending = true;
-      window.requestAnimationFrame(drift);
-    }, { passive: true });
-    drift();
   }
 
   /* ----------------------------------------------------- group chooser */

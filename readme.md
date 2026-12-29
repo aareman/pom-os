@@ -12,17 +12,17 @@ that fit each person in the family. Everyone gets their own desktop.
 
 *Powered by Fedora.*
 
-**[Read the docs](https://aareman.github.io/KosherOS/overview/)** · [Website](https://aareman.github.io/KosherOS/) · [Releases](https://aareman.github.io/KosherOS/releases/) · [What works](https://aareman.github.io/KosherOS/supported/)
+**[Read the docs](https://pom-os.com/overview/)** · [Website](https://pom-os.com/) · [Releases](https://pom-os.com/releases/) · [What works](https://pom-os.com/supported/)
 
 [![CI][ci-shield]][ci-url]
 [![Status: pre-alpha][status-shield]](#status)
 
 </div>
 
-![The POM OS desktop artwork: a cut pomegranate beside a whole fruit](docs/images/hero.jpg)
+![POM OS desktop illustration with LibreOffice Writer and Inkscape](docs/images/desktop.jpg)
 
 > **Pre-alpha.** Built and covered by tests, but not yet proven in a family's daily use.
-> See [status](#status) and [what works](https://aareman.github.io/KosherOS/supported/)
+> See [status](#status) and [what works](https://pom-os.com/supported/)
 > before trying it.
 
 ## Sharing a computer
@@ -77,7 +77,7 @@ A guest account can have its own kind of internet and is wiped at sign-out.
 ## What the parent sees
 
 The admin app opens on the family, with a page per person. Requests for blocked pages
-appear in a blue banner, with an answer one click away. Signed in as an administrator,
+appear in a colored banner, with an answer one click away. Signed in as an administrator,
 the admin app and system settings do not ask for a password; on another account, the
 admin app asks for an administrator's password once for the sitting.
 
@@ -113,9 +113,9 @@ the apps expose. The desktop offers classic GNOME, PaperWM tiling, and the Nocta
 ## Getting started
 
 To try POM OS on a spare Intel or AMD computer, start with the
-[USB installation guide](https://aareman.github.io/KosherOS/install/). It covers hardware
+[USB installation guide](https://pom-os.com/install/). It covers hardware
 requirements and preparing a USB stick from Windows or macOS. You will need a
-project-supplied installer; check [Releases](https://aareman.github.io/KosherOS/releases/)
+project-supplied installer; check [Releases](https://pom-os.com/releases/)
 for availability.
 
 For developer testing, build a VM or open the app demos:
@@ -123,8 +123,8 @@ For developer testing, build a VM or open the app demos:
 From a clone, enter the [devenv](https://devenv.sh) shell:
 
 ```sh
-git clone https://github.com/aareman/KosherOS.git
-cd KosherOS
+git clone https://github.com/aareman/pom-os.git
+cd pom-os
 devenv shell
 ```
 
@@ -147,12 +147,12 @@ builds a raw disk image to write to the stick.
 `just release-iso` builds an installer from the published stable image, so the installed
 machine follows that channel; `just release-iso edge` selects Edge. Read the
 [deployment guide](docs/deployment.md) for prerequisites and outstanding limitations.
-Release notes are on the [Releases page](https://aareman.github.io/KosherOS/releases/).
+Release notes are on the [Releases page](https://pom-os.com/releases/).
 
 ## Development
 
 All tooling comes from [devenv](https://devenv.sh); entering the shell also installs the
-git hooks. The [contributor guide](https://aareman.github.io/KosherOS/contributing/) covers
+git hooks. The [contributor guide](https://pom-os.com/contributing/) covers
 setup, the hooks, commit conventions and what CI does after a merge, and
 [updates and channels](docs/deployment.md#versions) explains how each merge gets its version.
 From the development shell, run the unit suites without root or a VM:
@@ -200,20 +200,13 @@ prompt never appears in the middle of a long build. Once a VM is up, a root shel
 
 | Path | What lives there |
 |---|---|
-| `kosherd/` | the privileged daemon, the policy engine, the activity log and the `kosherctl` CLI (Python) |
-| `admin-app/` | POM OS Admin: the family board, the activity feed, a page per person (GTK4, libadwaita) |
-| `store-app/` | POM OS Store: install approved apps (GTK4, open to every account) |
-| `myfilter-app/` | My Filter: a read-only view of your own account's rules (GTK4, open to every account) |
-| `welcome-app/` | Welcome: what this computer is and where things are, once per account (GTK4) |
-| `look-app/` | Look: choose your own desktop and tune the taskbar (GTK4, open to every account) |
-| `setup-app/` | POM OS Setup: the first-boot wizard (GTK4) |
-| `search-app/` | the filtered search front end in front of SearXNG |
-| `mitm/` | the mitmproxy addon that does the page, picture and video filtering |
-| `portal/` | the self-hostable portal: signed policy sync for enrolled devices (FastAPI) |
+| [apps/](apps/) | Desktop applications shipped with POM OS. Start here for Admin, Look, My Filter, Setup, Store and Welcome. |
+| [services/](services/) | On-device processes, including the privileged daemon, web filter and search service. |
+| [projects/](projects/) | Software deployed separately, including the optional self-hosted portal. |
 | `policy/` | the policy JSON schema and examples, the contract between device, admin app and portal |
 | `os-image/` | the distribution itself: the Containerfile and every file the image carries |
 | `branding/` | logo and wallpaper source art, and the script that makes every raster from them |
-| `scripts/` | list fetching, live checks, the stage-1 VM installer |
+| [scripts/](scripts/) | Developer tools for builds, VM testing, filter data, installers and releases. |
 | `docs/` | [architecture](docs/architecture.md), [content filtering](docs/content-filtering.md), [media filtering](docs/media-filtering.md), [time limits](docs/time-limits.md), [search](docs/search.md), [desktop](docs/desktop.md), [branding](docs/branding.md), [deployment](docs/deployment.md), [licensing](docs/licensing.md), [testing](docs/testing.md), [standalone](docs/standalone.md) |
 | `legacy/` | the retired e2guardian/Ubuntu prototype, kept for reference |
 
@@ -245,7 +238,7 @@ never need to understand any of this to be protected by it.
 
 Things that are always welcome without asking first: a site or word the shipped lists miss, a
 sentence in the apps that a parent would not understand, a claim in these docs that a booted
-machine proved wrong. [How to contribute](https://aareman.github.io/KosherOS/contributing/)
+machine proved wrong. [How to contribute](https://pom-os.com/contributing/)
 has the setup, the loops, the commit conventions and what CI does;
 [CONTRIBUTING.md](CONTRIBUTING.md) is the short version.
 
@@ -269,7 +262,7 @@ trademark of Red Hat; POM OS is a Fedora Remix and is not endorsed by the Fedora
 - [PaperWM](https://github.com/paperwm/PaperWM), [niri](https://github.com/YaLTeR/niri), [Hyprland](https://github.com/hyprwm/Hyprland), [Umbriel](https://github.com/noctalia-dev/umbriel) and [Noctalia](https://github.com/noctalia-dev/noctalia), for the tiling and advanced desktops
 - [Pi-hole](https://pi-hole.net), whose approach to ad blocking this follows
 
-[ci-shield]: https://img.shields.io/github/actions/workflow/status/aareman/KosherOS/ci.yml?branch=master&style=for-the-badge&label=CI
-[ci-url]: https://github.com/aareman/KosherOS/actions/workflows/ci.yml
+[ci-shield]: https://img.shields.io/github/actions/workflow/status/aareman/pom-os/ci.yml?branch=master&style=for-the-badge&label=CI
+[ci-url]: https://github.com/aareman/pom-os/actions/workflows/ci.yml
 [status-shield]: https://img.shields.io/badge/status-pre--alpha-orange?style=for-the-badge
-[issues-url]: https://github.com/aareman/KosherOS/issues
+[issues-url]: https://github.com/aareman/pom-os/issues

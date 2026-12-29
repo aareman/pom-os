@@ -15,12 +15,17 @@
 # network layer, whatever draws the windows.
 
 [general]
-# The shell. Umbriel runs this once, after it starts.
-autostart = ["noctalia"]
+# The loading screen while the shell starts, then the shell itself.
+autostart = ["kosher-login-splash", "noctalia"]
 
 # Lock the screen when the lid closes.
 [events]
 lid_close = "noctalia msg session lock"
+
+[colors]
+# Deep plum from the POM OS splash, until Noctalia draws the wallpaper.
+background = "#291120ff"
+backdrop = "#291120ff"
 
 [appearance.blur]
 radius = 3

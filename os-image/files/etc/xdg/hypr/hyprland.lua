@@ -34,6 +34,7 @@ local ipc      = "noctalia msg "
 hl.on("hyprland.start", function()
     hl.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE DISPLAY"
         .. " && systemctl --user start kosher-hyprland-session.target")
+    hl.exec_cmd("kosher-login-splash")
     hl.exec_cmd("noctalia")
 end)
 hl.on("hyprland.shutdown", function()
@@ -97,11 +98,12 @@ hl.config({
 
     misc = {
         -- Hyprland's own wallpapers are not in the image; Noctalia draws
-        -- the POM OS one. Until it does, a plain colour.
+        -- the POM OS one. Until it does, the plum of the boot splash,
+        -- with kosher-login-splash showing the wallpaper and mark.
         force_default_wallpaper  = 0,
         disable_hyprland_logo    = true,
         disable_splash_rendering = true,
-        background_color         = 0x1f2933,
+        background_color         = 0x291120,
         -- Noctalia's launcher activates windows on the shell's behalf.
         focus_on_activate = true,
     },

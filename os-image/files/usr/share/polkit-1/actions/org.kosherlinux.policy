@@ -2,7 +2,7 @@
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
 <policyconfig>
-  <vendor>Kosher Linux</vendor>
+  <vendor>POM OS</vendor>
 
   <!-- All actions default to auth_admin. The image ships a rule making
        auth_admin unsatisfiable for every stock action (kosher-admin are
@@ -10,6 +10,16 @@
        yes to kosher-admin members from their own signed-in session and
        asking anyone else at the keyboard for an administrator's password,
        kept for the sitting (49-kosher-admin.rules). -->
+
+  <action id="org.kosherlinux.confirm-protected">
+    <description>Confirm a protected POM OS change</description>
+    <message>Approve this protected POM OS change? Cancel if you did not request it.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
 
   <action id="org.kosherlinux.read-config">
     <description>View filter policy and app catalog</description>
@@ -24,6 +34,19 @@
   <action id="org.kosherlinux.use-store">
     <description>Browse and install approved applications</description>
     <message>Authentication is required to use the app store</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <!-- A POM OS test machine's network (#307). Every active local user,
+       no prompt: kosherd refuses an account whose administrator has not
+       turned "Test POM OS in virtual machines" on for it. -->
+  <action id="org.kosherlinux.use-test-vms">
+    <description>Give a POM OS test machine its own network</description>
+    <message>Authentication is required to start a test machine's network</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

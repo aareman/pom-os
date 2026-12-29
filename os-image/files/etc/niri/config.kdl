@@ -37,6 +37,8 @@ input {
 
 layout {
     gaps 12
+    // Deep plum from the POM OS splash, until Noctalia draws the wallpaper.
+    background-color "#291120"
     center-focused-column "never"
     preset-column-widths {
         proportion 0.33333
@@ -63,7 +65,9 @@ layout {
     }
 }
 
-// The shell.
+// The loading screen while the shell starts, then the shell whose
+// wallpaper and bar replace it.
+spawn-at-startup "kosher-login-splash"
 spawn-at-startup "noctalia"
 
 // Show the important-hotkeys card at sign-in: a person who picked the

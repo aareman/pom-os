@@ -24,19 +24,29 @@ how the bundle and the database manifest are signed and checked.
 
 ## Versions
 
-Every merge to `master` that passes its tests gets a version, plain
-`0.MINOR.PATCH`, and the git tag is the version. Nothing in the tree
-records it. A `feat` in the commits since the last tag moves the minor
-number; anything else moves the patch; a breaking change moves the minor
-too, which is what a zero major version is for. The major never moves on
-its own. Version 1.0.0 is a decision, made by a person pushing the tag.
+Checks calculates the next version from the highest reachable release tag.
+A fix, documentation change or maintenance commit advances the patch.
+A `feat:` or `feat(scope):` subject advances the minor and resets the patch.
+For example, after `v1.4.2`, a fix gives `v1.4.3` and a feature gives `v1.5.0`.
+When squashing a pull request, keep the prefix in the final commit subject.
 
-CI's image job builds the number into the image, and the release job, last
-of all, pushes the tag, copies the image to the version's tag, signs it and
-creates the GitHub release on it. A number is spent only when its tag
-lands, so a run that fails anywhere before that spends nothing and the
-next merge takes the same number. A merge that changed nothing in the image
-still gets a version and a release, which says so.
+A breaking change (`feat!:`, `fix(scope)!:` or a `BREAKING CHANGE:` footer)
+advances the minor during 0.x. From 1.0 onward, it pauses publication until
+a maintainer explicitly approves the next major. This applies even when
+another commit in the batch adds a feature. Development builds remain available.
+
+To approve a major, open **Actions → Checks → Run workflow** on `master`.
+Enter the next major in **version**, for example `v1.0.0` or `v2.0.0`.
+Leave **landed** off. Only the next major with minor and patch both zero is
+accepted. The workflow builds and signs the image before reserving the tag.
+The previous tag remains in place, even when it points to the same commit.
+This makes a version available on Edge. Stable promotion is separate.
+
+Routine merges need no input. The same calculated number goes into the
+image and the Git tag. If another release takes that number during a build,
+the job stops rather than tagging different bytes with the wrong version.
+A documentation-only merge can receive a Git tag without a new image.
+Each published Edge installer gets its own notes. Weekly releases summarize changes across builds.
 
 The number reaches the OS, the installer's welcome screen, the ISO's file
 name and the admin app's Updates page. A build made anywhere but CI calls
@@ -55,7 +65,7 @@ called.
 commit's own tag and the version's tag, signed twice with cosign: with the
 POM OS key, which is the signature every machine checks, and keyless,
 which records the build in the public transparency log. `stable` is
-never built by a push. The "Promote to stable" workflow, run by hand with a
+never built by a push. The "Publish installer or promote to stable" workflow, run by hand with a
 version tag, verifies the signature on that version's image came from this
 repository's CI, copies the same image to `:stable` and `:latest` without
 rebuilding, and marks the release as the stable one. What families run is
@@ -65,8 +75,10 @@ At the time of writing nothing has been promoted yet, so there is no stable
 image; the first promotion makes one.
 
 **A machine can move between channels.** The admin app's Updates page
-shows both channels, says what each one means, and marks the one in use.
-Switching downloads the other channel's current version straight away and
+shows the selected channel under **Update channel**. Choose **Stable** or
+**Edge** from the dropdown and confirm with **Switch**. Cancel keeps the
+previous choice. If a switch is pending, the picker shows the channel that
+will take effect at the next restart. Switching downloads the other channel's current version straight away and
 starts using it at the next restart, with accounts, settings and files
 untouched. It takes the guardian password and is written to the activity
 log, because putting the family computer on edge means builds nobody has
@@ -146,8 +158,70 @@ confirms the disk, sees what will be erased, and presses Begin
 Installation. With two or more candidate disks the installer asks, so a
 second drive is never wiped unseen.
 
-Downloadable ISOs are not published yet. See [what is still to
-do](#what-is-still-to-do).
+### Publishing the installer
+
+After Checks signs a new Edge image and its version tag on `master`,
+it runs **Publish installer or promote to stable** with the exact version.
+The installer job checks the image digest and signature, builds the ISO,
+then verifies the uploaded bytes through R2 and the public download domain.
+It signs the checksums, publishes a GitHub testing prerelease such as
+`edge-v0.33.0` with the changes since the previous Edge installer, and
+updates [the Edge download page](https://downloads.pom-os.com/edge.html).
+The [release history](releases.md) includes the versioned download and SHA-256.
+A tag without a new image never starts an installer build.
+
+If publication fails, check the installer job before retrying. An update can
+already be available on installed machines while its ISO is still pending.
+For a manual retry, run the installer workflow on `master`, select **edge**
+and leave the checksum blank. Supply the current signed tag or leave it blank
+to read the version from Edge. Run **Checks** with **Refresh the website**
+selected to refresh the docs after a manual publication. Keep versioned Edge
+objects while prerelease links are live and bypass caching for `edge.html`
+and `edge.json`.
+
+For Stable, select **stable** in the same workflow. Leave the version
+blank for a storage test. It uploads 6 MiB of random data under `checks/`,
+checks both R2 and the public URL, tests a range request, then deletes the
+object. That run cannot promote a release. Enter a version tag alone to
+stage an installer. This uploads a public file and attaches verification
+assets to the release. The run summary gives its link, byte count and hash.
+Download it, verify the signature and hash, then complete a real installation
+on a spare machine. Record the test result and the version you tested.
+
+Only after that succeeds, run the workflow again with the same version and
+the tested ISO's SHA-256. This promotes the build to everyone on stable.
+The job verifies the signed version and image digest, retrieves the exact
+public ISO, and rejects any change to its bytes.
+
+The `releases` GitHub environment admits only `master`. It supplies
+`R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` as secrets and `R2_BUCKET`,
+`R2_ENDPOINT` and `R2_PUBLIC_URL` as variables. Scope the token to object
+reads and writes on the release bucket. Keep the public domain connected
+to R2. Builds run separately without bucket credentials.
+
+Each run starts with the storage test. The builder checks the CI
+signature, tags the selected digest locally as stable, and uses the interactive
+installer configuration. The release job checks the SHA-256 of the transferred
+ISO, uploads it under its version and hash, then reads it back from both R2
+and the public host. Only verified downloads get a release link.
+The release assets include a signed checksum and an installer manifest.
+See [how to verify a download](install.md#verify-the-download).
+
+After promotion, the URL field in
+[`latest.json`](https://downloads.pom-os.com/latest.json) points to the
+latest published installer. The manifest appears after the first successful
+promotion. Bypass edge caching for both `latest.json` and `latest.html`. A failed final update can
+leave this pointer one release behind. Re-run failed jobs with the original
+artifact within one day. If that expires, reconcile existing assets before
+rebuilding. Never replace a signed checksum to force a retry.
+
+Keep all published versions while their release links are live. Retain no
+test data. Configure a one-day lifecycle rule for `checks/` in case a job is
+interrupted, and expire unfinished multipart uploads. Check the bucket's
+storage and operation counts in Cloudflare after each release. Budget one
+ISO per version plus upload parts and verification requests. Set billing
+alerts and review [R2 rates](https://developers.cloudflare.com/r2/pricing/)
+before enabling regular publication.
 
 ## Trying a pull request's build
 

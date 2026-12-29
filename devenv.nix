@@ -60,6 +60,13 @@ in
     pkgs.harfbuzz
   ];
 
+  # POM OS ships podman itself, and podman 6 also reads the host's vendor
+  # /usr/share/containers/storage.conf — which names the root machine's
+  # store (/var/lib/containers), so a rootless build inside this shell was
+  # refused outright on a POM OS computer. No config: the rootless default
+  # is the developer's own store, where the machine's builds already are.
+  env.CONTAINERS_STORAGE_CONF = "/dev/null";
+
   # Everything the local dev loop needs; nothing is installed on the host.
   packages = [
     (python.withPackages (ps: [
@@ -178,7 +185,7 @@ in
     exec = "${config.devenv.root}/scripts/install-hooks.sh";
   };
 
-  # The docs site with live reload, at http://127.0.0.1:8010/KosherOS/ —
+  # The docs site with live reload, at http://127.0.0.1:8010/ —
   # `devenv up docs`, or `devenv up -d docs` to leave it running behind the
   # shell. The same command as `just docs serve`.
   processes.docs.exec = "cd ${config.devenv.root} && python3 scripts/build-docs.py --serve";
@@ -188,6 +195,6 @@ in
   '';
 
   enterTest = ''
-    cd kosherd && python3 -m pytest tests/ -q
+    cd services/kosherd && python3 -m pytest tests/ -q
   '';
 }

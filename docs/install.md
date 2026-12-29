@@ -6,9 +6,7 @@ Use a Windows PC or a Mac to prepare an installer USB, then install POM OS on a 
 
     POM OS is pre-alpha. Use a spare computer and back up anything you want to keep. Installation replaces the operating system and erases the selected destination disk. Preparing the USB also erases everything on that USB.
 
-!!! info "Installer availability"
-
-    The latest release checked for this guide, v0.29.3, has no downloadable installer attached. You will need a POM OS installer supplied by the project before continuing. Check the [official releases](https://github.com/aareman/KosherOS/releases) for a file ending in `.iso`. GitHub's “Source code” downloads are not installers. If there is no ISO, [ask about testing](https://github.com/aareman/KosherOS/issues/new). Developers can use the [build instructions](contributing.md#the-loops).
+[Get the installer](#1-get-the-installer){ .md-button .md-button--primary }
 
 ## System requirements
 
@@ -39,9 +37,26 @@ This is an installation guide, not a way to try a live desktop without changing 
 
 ## 1. Get the installer
 
-Open [POM OS releases](https://github.com/aareman/KosherOS/releases) and read the notes for the build you intend to test. If an installer is supplied, download its **x86_64 ISO** and follow any verification instructions supplied with that release. Keep it in Downloads so you can find it easily.
+<!-- installer-downloads -->
 
-If the release has no ISO, stop here and request one from the project. Do not substitute the standard Fedora installer: it installs Fedora, not POM OS.
+Save the ISO and its two verification files in the same folder. GitHub’s source archives cannot start a computer.
+
+### Verify the download
+
+Use the checksum file and signature bundle for the exact version you downloaded.
+
+With [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+installed, run this command in that folder to authenticate the checksum file.
+
+```sh
+cosign verify-blob --bundle SHA256SUMS.bundle --certificate-identity https://github.com/aareman/pom-os/.github/workflows/release-stable.yml@refs/heads/master --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+```
+
+After Cosign confirms the signature, check the ISO itself. On macOS run
+`shasum -a 256 -c SHA256SUMS`. On Linux run `sha256sum -c SHA256SUMS`.
+On Windows, open PowerShell and run `Get-FileHash .\*.iso -Algorithm SHA256`.
+Compare the hash for your file with the first value in `SHA256SUMS`, ignoring
+letter case. Stop if either check fails.
 
 ## 2. Install the USB-writing app
 
@@ -98,7 +113,7 @@ choose the disk, and pick a disk password. Keep that password: the
 computer asks for it at every start until automatic unlock is set up, and
 it still works afterwards.
 
-The first start runs the POM OS setup wizard. Check the time zone it shows (it guesses from your internet connection; search for your city if it is wrong), then create the administrator account and review the optional guardian password and device-security steps. Connect to your network when requested.
+The first start runs the POM OS setup wizard. Check the time zone it shows (it guesses from your internet connection; search for your city if it is wrong), then create the administrator account and review the optional guardian and device-security steps. A guardian is a second person who approves changes to accounts and filtering, with a password or with an administrator account of their own. Connect to your network when requested.
 
 For an encrypted disk, setup asks for the installer passphrase and makes
 a separate recovery key. Write all eight groups somewhere outside this
@@ -122,7 +137,7 @@ Secure Boot settings, boot options, or the OS deployment can make the TPM
 refuse automatic unlock. Enter the saved passphrase or recovery key to
 start the computer. After confirming that the change was intended, an
 administrator can run `kosherctl disk-tpm enroll` to authorize the current
-boot; the guardian password is also required when configured.
+boot; the guardian's approval is also required when there is a guardian.
 `kosherctl disk-tpm status` reports the enrollment. Do not re-enroll an
 unexpected boot change before investigating it.
 
@@ -138,7 +153,7 @@ and protect the firmware and boot menu as described by the wizard.
 
 Start with a sample account and a few tasks: open the Store, try a site you normally use, review the account's settings in My Filter, and check Protection in the admin app. Add family accounts and choose their settings as you become comfortable with the system.
 
-If something goes wrong, record the computer model, the POM OS version shown in Updates or Settings → About, and what you did just before it happened. [Report your experience](https://github.com/aareman/KosherOS/issues/new); screenshots help, but remove passwords and personal information. See [reporting a problem](contributing.md#reporting-a-problem) for more detail.
+If something goes wrong, record the computer model, the POM OS version shown in Updates or Settings → About, and what you did just before it happened. [Report your experience](https://github.com/aareman/pom-os/issues/new); screenshots help, but remove passwords and personal information. See [reporting a problem](contributing.md#reporting-a-problem) for more detail.
 
 ## For developers
 

@@ -27,7 +27,7 @@ done.
 
 ## Every change starts from an issue
 
-The [open issues](https://github.com/aareman/KosherOS/issues) are the plan
+The [open issues](https://github.com/aareman/pom-os/issues) are the plan
 of record. If there is no issue for what you want to do, open one. Issues
 and pull requests on the way to the first full release sit on the
 milestone *The Road to v1.0.0*, so a change that is not on the milestone is
@@ -41,10 +41,10 @@ All tooling comes from [devenv](https://devenv.sh). Nothing is installed on
 the host.
 
 ```sh
-git clone git@github.com:aareman/KosherOS.git
-cd KosherOS
+git clone git@github.com:aareman/pom-os.git
+cd pom-os
 devenv shell      # or let direnv do it when you cd in
-just test         # the unit suites: about fifteen seconds, no root, no VM
+just test         # unit suites without root or a VM
 ```
 
 Entering the shell installs the git hooks. They check for merge-conflict
@@ -68,16 +68,16 @@ time on first use. `KOSHER_DEV_MODELS=1 devenv shell` brings them in, and
 
 | Path | What lives there |
 |---|---|
-| `kosherd/` | the privileged daemon, the policy engine, the filtering modules, the activity log and the `kosherctl` command line (Python) |
-| `admin-app/` | POM OS Admin, the parent's app (GTK4, libadwaita) |
-| `store-app/` | POM OS Store, open to every account |
-| `myfilter-app/` | My Filter, a read-only view of your own rules |
-| `welcome-app/` | the welcome an account sees at its first sign-in, admin or managed |
-| `look-app/` | Look, where each person picks their desktop |
-| `setup-app/` | the first-boot wizard |
-| `search-app/` | the filtered search front end in front of SearXNG |
-| `mitm/` | the mitmproxy addon that filters pages, pictures and video |
-| `portal/` | the self-hostable portal: signed policy and list updates (FastAPI) |
+| `services/kosherd/` | the privileged daemon, the policy engine, the filtering modules, the activity log and the `kosherctl` command line (Python) |
+| `apps/admin/` | POM OS Admin, the parent's app (GTK4, libadwaita) |
+| `apps/store/` | POM OS Store, open to every account |
+| `apps/myfilter/` | My Filter, a read-only view of your own rules |
+| `apps/welcome/` | the welcome an account sees at its first sign-in, admin or managed |
+| `apps/look/` | Look, where each person picks their desktop |
+| `apps/setup/` | the first-boot wizard |
+| `services/search/` | the filtered search front end in front of SearXNG |
+| `services/mitm/` | the mitmproxy addon that filters pages, pictures and video |
+| `projects/portal/` | the self-hostable portal: signed policy and list updates (FastAPI) |
 | `policy/` | the policy JSON schema and example policies |
 | `os-image/` | the Containerfile and every file the image carries, including the word lists under `os-image/lists/` |
 | `branding/` | the logo and wallpaper artwork, and the script that makes every raster from them |
@@ -95,7 +95,8 @@ projects, and the decisions that matter are pure functions with tests.
 
 ```sh
 just test                       # every unit suite
-just test tests/test_nft.py     # one file; arguments pass through to pytest
+just test-app admin -k language # one group of widget tests
+python3 -m pytest services/kosherd/tests/test_nft.py
 just render                     # render the example policy and check it with nft
 just admin-demo                 # the admin app on a pretend daemon with a sample family
 just store-demo                 # the same for the Store
@@ -194,9 +195,31 @@ docs: the readme says how the commit hooks work with worktrees
 The subject does two jobs after the merge. It decides the version: a
 `feat` moves the minor number and anything else moves the patch, and a
 `!` after the type or a `BREAKING CHANGE` line in the body moves the minor
-while the product is at 0.x. The major never moves on its own. And it is
+while the product is at 0.x. From 1.0, breaking changes require
+[explicit major approval](deployment.md#versions) in Checks. The subject is
 what the release notes are generated from, so write it for the person
 running POM OS, not for whoever wrote the code.
+
+## News
+
+A change that people using POM OS should hear about gets a short file in
+`services/kosherd/src/kosherd/data/news`, named `YYYY-MM-DD-what-it-is.md`:
+
+```
+# Sign in to hotel and airport Wi-Fi
+pr: 353
+
+When a network needs a sign-in page, POM OS opens it in a small window of
+its own.
+
+Where: Protection
+```
+
+The title is at most 60 characters, the text is two or three short sentences,
+and "Where:" is optional. POM OS Admin shows these files under What's new,
+and the weekly release on GitHub is written from them. Small fixes do not get
+one: they are listed, folded away, from the pull request's "Release note"
+section. A week without a news file gets no release.
 
 ## Pull requests
 
@@ -205,7 +228,7 @@ running POM OS, not for whoever wrote the code.
 3. Open the pull request against `master`, linking the issue and on the
    milestone. A draft is fine while work continues.
 4. In your first pull request, agree to the
-   [contributor licence agreement](https://github.com/aareman/KosherOS/blob/master/CLA.md) by adding the line it gives to
+   [contributor licence agreement](https://github.com/aareman/pom-os/blob/master/CLA.md) by adding the line it gives to
    the description. You keep the copyright in your work, and the agreement
    gives the project a licence to it that includes the right to change the
    project's licence later. [Licensing](licensing.md) says what the
@@ -229,7 +252,7 @@ After a merge, CI gives the commit its version, publishes the image on the
 
 The site is MkDocs with the Material theme. Pages are Markdown under
 `docs/`, the navigation is in `mkdocs.yml`, and `just docs serve` previews
-it at <http://127.0.0.1:8010/KosherOS/>. `devenv up -d docs` runs the same
+it at <http://127.0.0.1:8010/>. `devenv up -d docs` runs the same
 preview behind the shell, and `devenv processes down` stops it. Blog posts
 are files in `docs/blog/posts/`; one with `draft: true` in its front matter
 shows in the preview and is left out of the published site. The Releases and Third-party pages are generated at build time; do not

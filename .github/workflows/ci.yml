@@ -15,6 +15,14 @@ on:
   # workflow's own and start no push run, so this releases them instead.
   workflow_dispatch:
     inputs:
+      docs_only:
+        description: "Refresh the website without rebuilding or tagging an image."
+        type: boolean
+        default: false
+      version:
+        description: "Optional next major, e.g. v1.0.0. Leave blank for automatic numbering."
+        type: string
+        required: false
       landed:
         description: release what the merge train just landed, as a push would
         type: boolean
@@ -30,8 +38,8 @@ concurrency:
 # tag is the version, and scripts/version.py works out any commit's number
 # from the last tag reachable from it plus what the commits since it say
 # (a feat moves the minor, anything else the patch, never the major). The
-# image job computes the number and builds it in; the release job, last of
-# all, pushes the tag and makes the release. A number is spent only when
+# image job builds the number in. The release job tags and signs it before
+# the installer job publishes the Edge prerelease. A number is spent only when
 # its tag lands, so a run that fails anywhere before that spends nothing
 # and the next merge takes the same number.
 #
@@ -63,12 +71,12 @@ jobs:
             pytest pytest-cov jsonschema cryptography fastapi httpx pillow pyyaml mitmproxy
       - name: Device tests with coverage
         run: |
-          cd kosherd
+          cd services/kosherd
           python3 -m pytest tests/ -q \
             --cov=kosherd --cov-report=term-missing:skip-covered \
             --cov-fail-under=85
       - name: Portal tests
-        run: cd portal && PYTHONPATH=src:../kosherd/src python3 -m pytest tests/ -q
+        run: python3 -m pytest projects/portal/tests -q
 
   compile:
     name: Apps compile
@@ -81,8 +89,7 @@ jobs:
         # here rather than in a VM.
         run: |
           python3 -m compileall -q \
-            kosherd/src admin-app/src store-app/src setup-app/src \
-            myfilter-app/src portal/src mitm
+            apps/*/src services/*/src services/mitm projects/*/src
 
   shell:
     name: Shell scripts
@@ -104,7 +111,7 @@ jobs:
   changes:
     name: What changed
     # The image job costs eleven minutes and republishes :edge. A commit
-    # that cannot change the image — docs, tests, CI, the Justfile — should
+    # that cannot change the image or installer — docs, tests, the Justfile — should
     # not trigger it. The version inside :edge is then the version of the
     # last merge that touched the image, and a skipped merge's version
     # simply has no build behind it (its release says so).
@@ -121,16 +128,35 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       image: ${{ steps.filter.outputs.image }}
+      version: ${{ steps.number.outputs.version }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+      - id: number
+        if: github.event_name != 'pull_request' && !inputs.docs_only
+        env:
+          OVERRIDE: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$OVERRIDE" ]]; then
+            [[ "$GITHUB_REF" == refs/heads/master && "$OVERRIDE" =~ ^v?[1-9][0-9]*\.0\.0$ ]] || {
+              echo "::error::Only the next major version on master can be specified."
+              exit 1
+            }
+            version="$(python3 scripts/version.py release "$OVERRIDE")"
+          else
+            version="$(python3 scripts/version.py release)"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: filter
+        if: ${{ !inputs.docs_only }}
         env:
           BASE: ${{ github.event.before }}
           LANDED: ${{ inputs.landed }}
+          OVERRIDE: ${{ inputs.version }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$LANDED" != "true" ]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && ( "$LANDED" != true || -n "$OVERRIDE" ) ]]; then
             echo "image=true" >> "$GITHUB_OUTPUT"
             echo "asked for by hand: building"
             exit 0
@@ -161,8 +187,8 @@ jobs:
           echo "changes since $since"
           changed="$(git diff --name-only "$since" "$GITHUB_SHA")"
           echo "$changed"
-          if echo "$changed" | grep -E -q \
-               '^(os-image/|(kosherd|admin-app|store-app|setup-app|myfilter-app|welcome-app|look-app)/(src/|pyproject)|search-app/(kosher_search/|pyproject)|mitm/|branding/|policy/|scripts/fetch-categories\.py|scripts/curated-sites\.json|scripts/check-searxng-settings\.py|scripts/version\.py)'; then
+          if echo "$changed" | grep -E >/dev/null \
+               '^(os-image/|(services|apps)/[^/]+/(src/|pyproject)|services/mitm/|branding/|policy/|scripts/fetch-categories\.py|scripts/curated-sites\.json|scripts/check-searxng-settings\.py|scripts/version\.py|scripts/installer-assets\.sh|scripts/installer_r2\.py|\.github/workflows/release-stable\.yml)'; then
             echo "image=true" >> "$GITHUB_OUTPUT"
             echo "the image changes: building"
           else
@@ -199,8 +225,9 @@ jobs:
         # job will tag it with once this build has passed. The Containerfile
         # writes it into the image and into the label bootc reads for the
         # "Version:" it shows for the running and the offered build.
+        env:
+          version: ${{ needs.changes.outputs.version }}
         run: |
-          version="$(python3 scripts/version.py release)"
           echo "this build is $version"
           # Layers come from (and go to) the build cache in the registry:
           # a runner starts empty, and without it every build installed all
@@ -381,7 +408,11 @@ jobs:
           (sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils uidmap \
              && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0) > apt.log 2>&1 &
           apt=$!
-          (nix profile install nixpkgs#devenv && devenv shell -- true) > devenv.log 2>&1 &
+          # devenv from the nixpkgs revision devenv.lock pins, not whatever
+          # nixpkgs-unstable is today: that is sometimes ahead of its binary
+          # cache, and then devenv is compiled here, or fails to compile.
+          rev="$(jq -er '.nodes["nixpkgs-src"].locked.rev' devenv.lock)"
+          (nix profile install "github:NixOS/nixpkgs/$rev#devenv" && devenv shell -- true) > devenv.log 2>&1 &
           dev=$!
           failed=0
           wait "$apt" || { failed=1; cat apt.log; }
@@ -408,14 +439,15 @@ jobs:
 
   release:
     name: Release this version
-    # Every merge that passes the tests gets a version tag and a release —
-    # even one that changed no image file, whose release says there is no
-    # new image. A merge whose tests fail gets none, spends no number, and
-    # its changes appear in the next release's notes, which list everything
-    # since the previous tag.
+    # Reserve a version even for documentation-only merges. The installer
+    # below requires a successful image and its signed version tag.
     needs: [unit, compile, shell, changes, image]
     if: |
-      always() && (github.event_name == 'push' || inputs.landed)
+      always() && github.ref == 'refs/heads/master'
+      && !inputs.docs_only
+      && (github.event_name == 'push' || inputs.landed || inputs.version != '' || needs.image.result == 'success')
+      && needs.changes.result == 'success'
+      && (inputs.version == '' || needs.image.result == 'success')
       && needs.unit.result == 'success'
       && needs.compile.result == 'success'
       && needs.shell.result == 'success'
@@ -442,17 +474,10 @@ jobs:
       - uses: sigstore/cosign-installer@v3
 
       - name: Tag, then release
-        # scripts/publish-releases.py, in this order: push the version tag
-        # to this commit (atomic — a number can never be spent twice), copy
-        # the sha-tagged image to the version's tag and sign it, create the
-        # release on the tag that now exists. Then finish any version tag
-        # that has no release yet. The tag is pushed with git and the
-        # release names no target commit, because releasing an explicit
-        # commit from Actions is refused whenever a workflow file changed
-        # after it — which is what left four numbers without a release.
-        # The notes come from scripts/release-notes.py; both scripts are
-        # read and tested like any other code.
+        # Reserve the Git tag and sign the matching image before packaging.
         env:
+          BUILD_VERSION: ${{ needs.changes.outputs.version }}
+          OVERRIDE: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
           COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
@@ -463,22 +488,66 @@ jobs:
           cosign login ghcr.io -u "$GITHUB_ACTOR" -p "$GITHUB_TOKEN"
           failed=""
           [ "${{ needs.image.result }}" = "failure" ] && failed=--image-failed
-          # Tag and sign only: the GitHub release, with notes worth reading,
-          # is cut once a week for the newest version (roundup.yml).
-          python3 scripts/publish-releases.py --sha "$GITHUB_SHA" --image "$IMAGE" $failed --no-release
+          # Weekly notes use vX.Y.Z. The installer has its own edge-vX.Y.Z prerelease.
+          python3 scripts/publish-releases.py --sha "$GITHUB_SHA" --image "$IMAGE" $failed --no-release \
+            --expected-version "$BUILD_VERSION" --version "$OVERRIDE"
+
+  edge-installer:
+    name: Publish Edge installer
+    needs: [changes, image, release]
+    if: >-
+      github.ref == 'refs/heads/master' && needs.image.result == 'success'
+      && needs.release.result == 'success' && needs.changes.outputs.version != ''
+    # Dispatch a standalone run so the releases environment provides its
+    # credentials only to the installer. Keep Pages behind that exact run.
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: write
+    steps:
+      - name: Start the signed version's installer and wait for publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_TAG: v${{ needs.changes.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run_id=$(gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "$api/workflows/release-stable.yml/dispatches" -f ref=master \
+            -f 'inputs[channel]=edge' -f "inputs[version]=$VERSION_TAG" --jq .workflow_run_id)
+          [[ "$run_id" =~ ^[1-9][0-9]*$ ]]
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+          echo "Edge installer $VERSION_TAG: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          # A dispatched run can return 404 before the status API sees it.
+          # Retry only GETs. Repeating the POST would start another installer.
+          while true; do
+            for delay in 0 2 4 8 16 30 60; do
+              sleep "$delay"
+              if result=$(gh api "$api/runs/$run_id" --jq '.conclusion // .status'); then
+                break
+              fi
+              if [[ "$delay" == 60 ]]; then
+                echo "::error::Unable to read installer status. Check $url before retrying."
+                exit 1
+              fi
+            done
+            case "$result" in
+              success) exit 0 ;;
+              requested|queued|pending|waiting|in_progress) sleep 30 ;;
+              *) echo "::error::Installer $VERSION_TAG ended with $result. See $url"; exit 1 ;;
+            esac
+          done
 
   docs:
     name: Docs site
-    # In the same run as the release, and after it, so the Releases page
-    # includes the release this run just made. It cannot be its own
-    # workflow listening for `release:`: a release created by CI with the
-    # default token deliberately does not trigger other workflows, so that
-    # page sat several versions behind without anything looking broken.
-    needs: [release]
+    # Wait for the prerelease. A skipped installer must not skip documentation.
+    needs: [release, edge-installer]
     if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       pages: write
       id-token: write
     environment:
@@ -495,8 +564,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/build-docs.py --build
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - id: site
+        uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: site
+      - name: Wait for the site upload to appear in this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.site.outputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          # Finalization can return before the list used by Pages includes the upload.
+          name="github-pages-$GITHUB_RUN_ATTEMPT"
+          for delay in 2 4 8 16 30; do
+            sleep "$delay"
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$name" \
+                --jq '.artifacts[] | select(.expired == false) | .id' | grep -Fxq "$ARTIFACT_ID"; then
+              exit 0
+            fi
+          done
+          echo "::error::Site upload $ARTIFACT_ID did not appear in run $GITHUB_RUN_ID"
+          exit 1
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

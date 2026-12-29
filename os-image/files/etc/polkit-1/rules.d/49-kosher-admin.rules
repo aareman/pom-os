@@ -1,7 +1,7 @@
 // The entire admin privilege surface of the system: the org.kosherlinux.*
 // actions, mediated by kosherd.
 //
-// An administrator signed in at this computer is not asked for a password.
+// Ordinary administrator actions need no second password on this account.
 // Signing in was the proof; asking again for each setting — or once per
 // sitting — taught the person who set the computer up that their own
 // machine did not trust them. Anyone else at the keyboard (the admin app
@@ -14,15 +14,22 @@ polkit.addRule(function(action, subject) {
         !(subject.active && subject.local)) {
         return polkit.Result.NOT_HANDLED;
     }
+    // Always ask for this change, even for a signed-in administrator.
+    if (action.id === "org.kosherlinux.confirm-protected") {
+        return polkit.Result.AUTH_ADMIN;
+    }
     if (subject.isInGroup("kosher-admin")) {
         return polkit.Result.YES;
     }
     // Reads of one's own settings, one's own desktop choice and the app
     // store are free for every account — an explicit answer, so the prompt
-    // below never catches them.
+    // below never catches them. So is starting one's own test machine's
+    // network: kosherd refuses it unless an administrator turned it on
+    // for the account (#307).
     if (action.id === "org.kosherlinux.use-store" ||
         action.id === "org.kosherlinux.read-own-settings" ||
-        action.id === "org.kosherlinux.set-own-desktop") {
+        action.id === "org.kosherlinux.set-own-desktop" ||
+        action.id === "org.kosherlinux.use-test-vms") {
         return polkit.Result.YES;
     }
     return polkit.Result.AUTH_ADMIN_KEEP;

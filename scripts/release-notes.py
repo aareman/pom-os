@@ -25,6 +25,7 @@ three short lines are read and one long line is skipped.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import re
 import subprocess
 import sys
@@ -35,6 +36,14 @@ ROOT = Path(__file__).resolve().parents[1]
 # Which part of the product a path belongs to, first match winning. The
 # label is what appears in bold at the start of a bullet.
 AREAS = (
+    ("apps/admin/", "Admin"),
+    ("apps/store/", "Store"),
+    ("apps/setup/", "Setup"),
+    ("apps/myfilter/", "My Filter"),
+    ("services/search/", "Search"),
+    ("apps/look/", "Look"),
+    ("apps/welcome/", "Welcome"),
+    # A release can span the directory move.
     ("admin-app/", "Admin"),
     ("store-app/", "Store"),
     ("setup-app/", "Setup"),
@@ -131,7 +140,7 @@ def area(files: list[str]) -> str:
     """The part of the product a commit is mostly about.
 
     Counted across the files it touched, tests set aside: a change with
-    twelve files under admin-app/ and one test elsewhere is an Admin
+    twelve files under apps/admin/ and one test elsewhere is an Admin
     change. First match per file, in the order AREAS lists.
     """
     counts = area_counts(files)
@@ -308,24 +317,28 @@ def notes(version: str, previous: str, sha: str, image: str, built: str,
         footer.append(housekeeping(quiet))
     if previous:
         footer.append(f"Since **{previous}**.")
-    footer.append("[What works](https://aareman.github.io/KosherOS/supported/) · "
-                  "[All releases](https://aareman.github.io/KosherOS/releases/)")
+    footer.append("[What works](https://pom-os.com/supported/) · "
+                  "[All releases](https://pom-os.com/releases/)")
     lines.append(" ".join(footer))
     return "\n".join(lines) + "\n"
 
 
-# ---- the weekly roundup ---------------------------------------------------------
+# ---- the weekly release -----------------------------------------------------------
 #
-# A release is cut once a week, not per merge, and reads like Omarchy's: a
-# first paragraph saying what the release brings, how to get it, what is
-# different (only when something is), each new thing under its own heading
-# with a paragraph on what a person can now do, then the fixes as one line
-# each. The words come from the merged pull requests' "Release note"
-# sections (.github/pull_request_template.md), which are written for the
-# person running POM OS; a pull request without one falls back to its
-# title, filed by the same rules as the per-merge notes above.
+# A release is for reading. It leads with the news: the files under
+# services/kosherd/src/kosherd/data/news that came in since the last release, the same
+# ones POM OS Admin shows under What's new. Each is a short title and a few
+# sentences. Everything smaller is one short line, folded away; a pull
+# request's "Release note" section words it, or else its commits' subjects.
+# A week with no news file gets no release (publish-releases.py --roundup).
 
-REPO = "aareman/KosherOS"
+REPO = "aareman/pom-os"
+OLD_NEWS_PATH = "kosherd/src/kosherd/data/news/"
+NEWS_PATH = "services/" + OLD_NEWS_PATH
+_news_spec = importlib.util.spec_from_file_location("kosher_news", ROOT / "services/kosherd/src/kosherd/news.py")
+news_tool = importlib.util.module_from_spec(_news_spec)
+sys.modules["kosher_news"] = news_tool
+_news_spec.loader.exec_module(news_tool)
 PR_NUMBER = re.compile(r"\(#(\d+)\)\s*$")
 NOTE_HEADING = re.compile(r"^##+\s*release note\s*$", re.I | re.M)
 KIND_MARK = re.compile(r"^\*\*(new|fix|fixed|changed|change)\*\*\s*[:—–-]?\s*", re.I)
@@ -465,82 +478,73 @@ def entries(previous: str, sha: str, fetch=fetch_pr, find=pr_of) -> tuple[list[d
     return out, quiet
 
 
-def opening(found: list[dict]) -> str:
-    """'Three new things and five fixes: A, B and C.' — the first paragraph."""
-    new = [e for e in found if e["kind"] == "feat"]
-    fixes = [e for e in found if e["kind"] == "fix"]
-    changes = [e for e in found if e["kind"] == "change"]
-    parts = []
-    if new:
-        parts.append(count(len(new), "new thing", "new things"))
-    if fixes:
-        parts.append(count(len(fixes), "fix", "fixes"))
-    if changes:
-        parts.append(count(len(changes), "change", "changes"))
-    head = join(parts)
-    head = head[0].upper() + head[1:]
-    if new:
-        named = join([e["headline"][0].lower() + e["headline"][1:] for e in new[:3]])
-        more = "" if len(new) <= 3 else ", and more"
-        return f"{head} this week: {named}{more}."
-    return f"{head} this week."
+def news_since(previous: str, sha: str) -> list:
+    """The news files added since `previous`, newest first. An item marked
+    `released:` came out in an earlier version and is here for Admin only."""
+    span = f"{previous}..{sha}" if previous else sha
+    try:
+        # Follow renames across the layout change without announcing old news again.
+        listed = run("log", "--find-renames", "--format=", "--name-only", "--diff-filter=A",
+                     span, "--", NEWS_PATH, OLD_NEWS_PATH)
+    except subprocess.CalledProcessError:
+        return []
+    found = []
+    for name in sorted({line.rsplit("/", 1)[-1] for line in listed.splitlines() if line}, reverse=True):
+        if not news_tool.FILE_NAME.match(name):
+            continue
+        try:
+            item = news_tool.parse(name, run("show", f"{sha}:{NEWS_PATH}{name}"))
+        except subprocess.CalledProcessError:
+            try:
+                item = news_tool.parse(name, run("show", f"{sha}:{OLD_NEWS_PATH}{name}"))
+            except subprocess.CalledProcessError:
+                continue  # added, then taken out again
+        if not item.released:
+            found.append(item)
+    return found
+
+
+def short(headline: str, limit: int = 140) -> str:
+    """One line for the folded list: the first sentence, cut at a word. A
+    whole paragraph written on the note's first line is not a heading."""
+    text = re.sub(r"^\*\*[^*]{1,60}:\*\*\s*", "", headline.strip())
+    text = re.split(r"(?<=[a-z0-9)\"”])[.!?]\s+(?=[A-Z])", text, maxsplit=1)[0].rstrip(".")
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+    return text[:1].upper() + text[1:]
 
 
 def roundup_notes(version: str, previous: str, sha: str, image: str, built: str,
-                  fetch=fetch_pr, find=pr_of, repo: str = REPO) -> str:
+                  fetch=fetch_pr, find=pr_of, repo: str = REPO, news=news_since) -> str:
     tag = f"v{version}"
-    found, quiet = entries(previous, sha, fetch, find)
+    items = news(previous, sha)
+    told = {item.pr for item in items if item.pr}
+    found, _quiet = entries(previous, sha, fetch, find)
+    found = [e for e in found if e["number"] not in told]
     lines: list[str] = []
+    for item in items:
+        lines += [f"### {item.title}", "", item.text, ""]
+        if item.where:
+            lines += [f"Find it in POM OS Admin: {item.where}.", ""]
+    if not items:
+        lines += ["Small fixes and improvements.", ""]
+
     if found:
-        lines += [opening(found), ""]
-    elif quiet:
-        lines += ["Nothing on a POM OS machine changes this week: only work behind the scenes.", ""]
-    else:
-        lines += ["Nothing changed this week.", ""]
+        lines += ["<details>", f"<summary>{count(len(found), 'smaller change', 'smaller changes').capitalize()}"
+                  "</summary>", ""]
+        for e in sorted(found, key=lambda e: ("feat", "change", "fix").index(e["kind"])):
+            link = f" ([#{e['number']}]({e['url']}))" if e["number"] else ""
+            lines.append(f"- {short(e['headline'])}{link}")
+        lines += ["", "</details>", ""]
 
     if built == "yes":
-        lines += ["Machines on **edge** already have it, or will at their next update. "
-                  "To move a machine to exactly this version:", "",
-                  "```sh", f"bootc switch {image}:{tag}", "```", ""]
-
-    different = [e for e in found if e["different"]]
-    if different:
-        lines += ["## What's different", ""]
-        for e in different:
-            lines.append(f"**{e['headline']}.** {e['different']} ([#{e['number']}]({e['url']}))")
-            lines.append("")
-
-    new = [e for e in found if e["kind"] == "feat"]
-    if new:
-        lines += ["## New", ""]
-        for e in new:
-            lines += [f"### {e['headline']}", ""]
-            if e["text"]:
-                lines += [f"{e['text']} ([#{e['number']}]({e['url']}))", ""]
-            else:
-                lines += [f"[#{e['number']}]({e['url']})", ""]
-
-    for kind, heading in (("fix", "## Fixes"), ("change", "## Changed")):
-        items = [e for e in found if e["kind"] == kind]
-        if not items:
-            continue
-        lines += [heading, ""]
-        for e in items:
-            detail = f" {e['text']}" if e["text"] and "\n" not in e["text"] and len(e["text"]) < 240 else ""
-            link = f" ([#{e['number']}]({e['url']}))" if e["number"] else ""
-            lines.append(f"- {e['headline']}.{detail}{link}")
-        lines.append("")
-
-    footer = []
-    if quiet:
-        footer.append(housekeeping(quiet))
+        lines += ["<details>", "<summary>Install exactly this version</summary>", "",
+                  "POM OS updates on its own. To move a computer to this version by hand:", "",
+                  "```sh", f"bootc switch {image}:{tag}", "```", "", "</details>", ""]
     if previous:
-        footer.append(f"**Full changelog**: https://github.com/{repo}/compare/{previous}...{tag}")
-    footer.append("[What works](https://aareman.github.io/KosherOS/supported/) · "
-                  "[All releases](https://aareman.github.io/KosherOS/releases/)")
-    # One paragraph each: Markdown runs adjacent lines together.
-    lines.append("\n\n".join(footer))
-    return "\n".join(lines) + "\n"
+        lines.append(f"[Every change since {previous[1:]}]"
+                     f"(https://github.com/{repo}/compare/{previous}...{tag})")
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def main(argv=None) -> int:

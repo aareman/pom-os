@@ -40,25 +40,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
-REPO = "aareman/KosherOS"
+REPO = "aareman/pom-os"
 
 
 def releases_from_github() -> list[dict] | None:
+    # Fetch notes with each page. One call per release gets expensive once
+    # every successful Edge build has its own entry.
     try:
         out = subprocess.run(
-            ["gh", "release", "list", "--repo", REPO, "--limit", "200",
-             "--json", "tagName,name,isPrerelease,publishedAt,isLatest"],
+            ["gh", "api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100"],
             check=True, capture_output=True, text=True).stdout
     except (OSError, subprocess.CalledProcessError):
+        if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GH_TOKEN"):
+            raise  # Never replace the live release history with a shallow checkout.
         return None
-    found = json.loads(out)
-    for release in found:
-        body = subprocess.run(
-            ["gh", "release", "view", release["tagName"], "--repo", REPO,
-             "--json", "body", "--jq", ".body"],
-            check=True, capture_output=True, text=True).stdout
-        release["body"] = body.strip()
-    return found
+    return [{"tagName": r["tag_name"], "name": r["name"], "body": r["body"] or "",
+             "isPrerelease": r["prerelease"], "publishedAt": r["published_at"]}
+            for page in json.loads(out) for r in page if not r["draft"]]
 
 
 def releases_from_git() -> list[dict]:
@@ -108,7 +106,9 @@ DROPPED_SECTIONS = ("what this build is", "what is supported", "no new image")
 # Lines every release repeats because its notes stand alone on GitHub.
 # On a page of many releases they are said once, at the top.
 NOISE = ("Signed with cosign", "Since **", "[What works]", "No new image:",
-         "Nothing in this version reaches", "An installer ISO is built")
+         "Nothing in this version reaches", "An installer ISO is built",
+         "[Every change since", "Promoted to the stable channel", "**Full changelog**",
+         "already have it, or will at their next update", "🤖 Generated with")
 
 
 def digest(body: str) -> dict:
@@ -123,7 +123,7 @@ def digest(body: str) -> dict:
     image, and whether the build reached the OS image; it drops the rest.
     """
     out = {"headline": "", "bullets": [], "quiet": None, "notes": [], "no_image": False}
-    marker, keep, in_code, quiet_lines = "", True, False, 0
+    marker, keep, in_code, quiet_lines, folded, title = "", True, False, 0, False, ""
     for raw in (body or "").splitlines():
         line = raw.strip()
         if line.startswith("```"):
@@ -131,12 +131,28 @@ def digest(body: str) -> dict:
             continue
         if in_code or not line or line.startswith(">"):
             continue  # the install command; the renaming note old releases carry
+        if re.match(r"</?(details|summary)", line):
+            # The small fixes and the install command are folded on GitHub
+            # and left there: this page is the news.
+            folded = not line.startswith("</details")
+            continue
+        if folded:
+            continue
+        item = re.match(r"###\s+(.*)", line)
+        if item:
+            title = item.group(1)  # a piece of news: its first paragraph follows
+            out["bullets"].append(("✨", f"**{title}.**"))
+            continue
+        if title and not line.startswith(("#", "-", "*", "[")):
+            out["bullets"][-1] = ("✨", f"{out['bullets'][-1][1]} {line}")
+            continue
         heading = re.match(r"#+\s*(.*)", line)
         if heading:
-            title = re.sub(r"[^\w ]", "", heading.group(1)).strip().lower()
-            keep = not any(dropped in title for dropped in DROPPED_SECTIONS)
-            out["no_image"] = out["no_image"] or "no new image" in title
-            marker = next((m for name, m in KINDS if name in title), "")
+            title = ""
+            section = re.sub(r"[^\w ]", "", heading.group(1)).strip().lower()
+            keep = not any(dropped in section for dropped in DROPPED_SECTIONS)
+            out["no_image"] = out["no_image"] or "no new image" in section
+            marker = next((m for name, m in KINDS if name in section), "")
             continue
         if "no new image" in line.lower() or "no new os image" in line.lower():
             out["no_image"] = True
@@ -176,30 +192,60 @@ def version_of(release: dict) -> str:
     return tag[1:] if tag.startswith("v") else tag
 
 
+def is_stable(release: dict) -> bool:
+    """Somebody promoted it (release-stable.yml says so in the notes).
+    GitHub's own "latest" mark goes to every weekly release."""
+    return "Promoted to the stable channel" in (release.get("body") or "")
+
+
 def _cell(text: str) -> str:
     return text.replace("|", "\\|")
+
+
+def edge_download(release: dict) -> list[str]:
+    """Only link an immutable ISO with the same version and hash as the notes."""
+    tag = release["tagName"]
+    match = re.fullmatch(r"edge-v([0-9]+\.[0-9]+\.[0-9]+)", tag)
+    if not match or not release.get("isPrerelease"):
+        return []
+    version = match[1]
+    body = release.get("body") or ""
+    body = body.split("<!-- edge-installer -->")[-1].replace("\r\n", "\n")
+    checksum = re.search(r"^SHA-256: ([0-9a-f]{64})$", body, re.MULTILINE)
+    if not checksum:
+        return []
+    sha = checksum[1]
+    url = f"https://downloads.pom-os.com/edge/v{version}/{sha}/POM-OS-Edge-{version}-x86_64.iso"
+    if f"]({url})" not in body:
+        return []
+    assets = f"{GITHUB_RELEASES}/download/{tag}"
+    return [f"[Download Edge ISO (x86_64)]({url}) · [Checksum]({assets}/SHA256SUMS) · "
+            f"[Signature]({assets}/SHA256SUMS.bundle) · [Verify](install.md#verify-the-download)",
+            "", f"SHA-256 `{sha}`", ""]
 
 
 def releases_page(found: list[dict]) -> str:
     found = newest_first(found)
     lines = ["# Releases", "",
-             "Every merge becomes a release on the **edge** channel; a person "
-             "promotes one that has run well to **stable**. Machines on edge take each "
-             "build at their next update; stable machines move when a build is promoted. "
-             "Any build can be pinned with `bootc switch ghcr.io/aareman/kosher-linux:vVERSION`; "
-             "every image is signed with cosign. See [deployment](deployment.md) for how "
-             "machines move between versions.", "",
-             f"The newest builds are listed in full and older ones one line each; the "
-             f"complete notes for every build are on [GitHub]({GITHUB_RELEASES}).", ""]
+             "New images are built for the **edge** channel. Test on a spare computer. Installing erases the "
+             "selected disk. **Stable** changes only after hardware testing and manual "
+             "promotion. See [deployment](deployment.md) for channel details.", "",
+             "To pin an image signed with cosign, replace VERSION in "
+             "`bootc switch ghcr.io/aareman/kosher-linux:vVERSION` with its version number.", "",
+             f"The newest releases appear in full, followed by a table of older releases. "
+             f"Read all notes on [GitHub]({GITHUB_RELEASES}).", ""]
     if not found:
         lines += ["_No releases yet._"]
     for release in found[:DETAILED]:
-        parts = digest(release.get("body") or "")
+        parts = digest((release.get("body") or "").partition("<!-- edge-installer -->")[0])
         when = (release.get("publishedAt") or "")[:10]
         meta = [f"`{release['tagName']}`", when,
-                "**stable**" if release.get("isLatest") else "",
+                "**stable**" if is_stable(release) else "",
                 "no new image" if parts["no_image"] else ""]
+        if release["tagName"].startswith("edge-v"):
+            meta.append(f"[Testing prerelease]({GITHUB_RELEASES}/tag/{release['tagName']})")
         lines += [f"## {version_of(release)}", "", " · ".join(m for m in meta if m), ""]
+        lines += edge_download(release)
         if parts["bullets"]:
             lines += [f"- {marker} {text}".replace("-  ", "- ", 1)
                       for marker, text in parts["bullets"]]
@@ -215,7 +261,7 @@ def releases_page(found: list[dict]) -> str:
         lines += ["## Earlier releases", "", "| Version | Date | What changed |",
                   "|---|---|---|"]
         for release in older:
-            parts = digest(release.get("body") or "")
+            parts = digest((release.get("body") or "").partition("<!-- edge-installer -->")[0])
             when = (release.get("publishedAt") or "")[:10]
             if parts["bullets"]:
                 marker, text = parts["bullets"][0]
@@ -229,7 +275,9 @@ def releases_page(found: list[dict]) -> str:
             else:
                 summary = "—"
             version = f"`{release['tagName']}`"
-            if release.get("isLatest"):
+            if release["tagName"].startswith("edge-v"):
+                version = f"[{version}]({GITHUB_RELEASES}/tag/{release['tagName']})"
+            if is_stable(release):
                 version += " **stable**"
             lines.append(f"| {version} | {when} | {_cell(summary)} |")
         lines.append("")
@@ -263,7 +311,7 @@ def main(argv=None) -> int:
         # traceback. The same goes for a second preview, so that one says
         # where the first is instead.
         port = int(os.environ.get("KOSHER_DOCS_PORT", "8010"))
-        url = f"http://127.0.0.1:{port}/KosherOS/"
+        url = f"http://127.0.0.1:{port}/"
         with socket.socket() as probe:
             if probe.connect_ex(("127.0.0.1", port)) == 0:
                 print(f"Port {port} is in use; if that is the docs preview, it is at {url}")
