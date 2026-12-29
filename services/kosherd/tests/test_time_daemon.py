@@ -112,22 +112,132 @@ def test_every_policy_change_re_renders_the_sign_in_schedule():
     assert "policy_changed" in inspect.getsource(Daemon._apply_time)
 
 
-def test_the_first_look_happens_when_the_bus_is_up_and_then_every_minute():
-    assert "self._time_tick()" in inspect.getsource(Daemon._on_bus_acquired)
-    assert "GLib.timeout_add_seconds(TICK_SECONDS, self._time_tick)" in \
-        inspect.getsource(Daemon.run)
-    assert "return True" in inspect.getsource(Daemon._time_tick), "the timeout must be kept"
+def test_the_first_look_happens_when_the_bus_is_up():
+    source = inspect.getsource(Daemon._on_bus_acquired)
+    assert "self._time_tick()" in source
+    for signal in ("SessionNew", "SessionRemoved", "PrepareForSleep"):
+        assert signal in source, f"{signal} must trigger a look"
+    assert "timeout_add_seconds(TICK_SECONDS" not in inspect.getsource(Daemon.run), \
+        "the minute timer starts only when someone limited is signed in"
 
 
-def test_a_tick_that_fails_does_not_stop_the_clock():
-    daemon = Daemon.__new__(Daemon)
+class _Keeper:
+    """A Timekeeper stand-in: says whether it is wanted and when the day ends."""
 
-    class Broken:
-        def tick(self):
+    def __init__(self, wanted, broken=False, new_day=None):
+        self.wanted, self.broken, self.new_day, self.ticks = wanted, broken, new_day, 0
+
+    def tick(self):
+        self.ticks += 1
+        if self.broken:
             raise RuntimeError("logind went away")
 
-    daemon.timekeeper = Broken()
-    assert daemon._time_tick() is True
+    def until_new_day(self):
+        return self.new_day
+
+
+class _Timers(dict):
+    """GLib's timeouts, recorded instead of scheduled: {id: (seconds, callback)}."""
+
+    def __init__(self):
+        super().__init__()
+        self.next = 100
+
+    def add(self, seconds, callback):
+        self.next += 1
+        self[self.next] = (seconds, callback)
+        return self.next
+
+    def fire(self, source):
+        """Run one as GLib would: a callback that returns False is dropped."""
+        keep = self[source][1]()
+        if not keep:
+            self.pop(source, None)
+        return keep
+
+
+@pytest.fixture
+def timers(monkeypatch):
+    live = _Timers()
+    monkeypatch.setattr(daemon_mod.GLib, "timeout_add_seconds", live.add)
+    monkeypatch.setattr(daemon_mod.GLib, "source_remove", lambda source: live.pop(source))
+    return live
+
+
+def _with(keeper):
+    daemon = Daemon.__new__(Daemon)
+    daemon.timekeeper = keeper
+    return daemon
+
+
+def test_with_nobody_limited_signed_in_nothing_wakes_the_computer(timers):
+    daemon = _with(_Keeper(wanted=False))
+    daemon._time_tick()
+    assert timers == {}
+
+
+def test_a_limited_sign_in_starts_the_minute_timer_once(timers):
+    daemon = _with(_Keeper(wanted=True))
+    daemon._time_tick()
+    daemon._time_tick()          # another sign-in: still one timer
+    assert [seconds for seconds, _ in timers.values()] == [daemon_mod.TICK_SECONDS]
+    source, = timers
+    assert timers.fire(source) is True, "the timeout is kept while they are signed in"
+
+
+def test_the_minute_timer_stops_when_the_last_limited_person_signs_out(timers):
+    daemon = _with(keeper := _Keeper(wanted=True))
+    daemon._time_tick()
+    keeper.wanted = False
+    daemon._time_tick()          # SessionRemoved
+    assert timers == {} and daemon._time_source is None
+
+
+def test_the_minute_timer_stops_itself_at_its_own_tick(timers):
+    daemon = _with(keeper := _Keeper(wanted=True))
+    daemon._time_tick()
+    source, = timers
+    keeper.wanted = False
+    assert timers.fire(source) is False, "GLib drops the timeout"
+    assert timers == {} and daemon._time_source is None
+
+
+def test_a_tick_that_fails_does_not_stop_the_clock(timers):
+    daemon = _with(_Keeper(wanted=False, broken=True))
+    assert daemon._time_look() is True
+    daemon._time_tick()
+    assert len(timers) == 1, "unsure means keep watching"
+
+
+def test_a_used_up_day_wakes_the_computer_once_at_midnight(timers):
+    daemon = _with(keeper := _Keeper(wanted=False, new_day=3600.2))
+    daemon._time_tick()
+    source, = timers
+    assert timers[source][0] == 3601
+    keeper.new_day = None        # past midnight: the block is lifted
+    assert timers.fire(source) is False
+    assert keeper.ticks == 2 and timers == {}
+
+
+def test_the_midnight_wake_is_replaced_not_added_to(timers):
+    daemon = _with(_Keeper(wanted=False, new_day=600))
+    daemon._time_tick()
+    daemon._time_tick()
+    assert len(timers) == 1
+
+
+def test_no_midnight_wake_while_the_minute_timer_runs(timers):
+    daemon = _with(_Keeper(wanted=True, new_day=600))
+    daemon._time_tick()
+    assert [seconds for seconds, _ in timers.values()] == [daemon_mod.TICK_SECONDS]
+
+
+def test_waking_from_sleep_looks_again_and_going_to_sleep_does_not(timers):
+    daemon = _with(keeper := _Keeper(wanted=False))
+    daemon._sleep_changed(None, None, None, None, None, daemon_mod.GLib.Variant("(b)", (True,)), None)
+    assert keeper.ticks == 0
+    daemon._sleep_changed(None, None, None, None, None, daemon_mod.GLib.Variant("(b)", (False,)), None)
+    assert keeper.ticks == 1
 
 
 def test_without_a_bus_there_are_no_sessions_and_nothing_to_lock():

@@ -14,6 +14,7 @@ import errno
 import ipaddress
 import json
 import logging
+import math
 import re
 import subprocess
 import sys
@@ -308,6 +309,10 @@ class Daemon:
             lambda: self.policy, self._logind_sessions, timelimits.UsageStore(),
             warn=self._emit_time_warning, lock=self._lock_uid,
             terminate=self._terminate_uid)
+        # Its GLib sources: the minute timer, only while someone limited is
+        # signed in, and one wake when a used-up day ends.
+        self._time_source: int | None = None
+        self._day_source: int | None = None
         # A hotel's or an airport's Wi-Fi that wants a sign-in (wifiportal.py).
         self.wifi_sign_in = wifiportal.SignIn(
             write=self._write_wifi_sign_in, tell=self._emit_wifi_sign_in,
@@ -401,7 +406,6 @@ class Daemon:
                              daemon=True).start()
         GLib.timeout_add_seconds(APP_INDEX_REFRESH_SECONDS,
                                  lambda: (self._warm_app_index(), True)[1])
-        GLib.timeout_add_seconds(TICK_SECONDS, self._time_tick)
         # The spool is capped (usage.MAX_SPOOL_BYTES); folding every few
         # minutes keeps it far below the cap and the counts current.
         GLib.timeout_add_seconds(USAGE_FOLD_SECONDS, self._fold_usage)
@@ -424,6 +428,18 @@ class Daemon:
         # it also renders the sign-in schedule, so a reboot does not leave
         # /etc/security/time.conf a minute behind the policy.
         self._time_tick()
+        # A sign-in or sign-out, and the computer waking, are looked at at
+        # once: the minute timer runs only while someone limited is signed
+        # in, and a monotonic timer does not count the time asleep.
+        for member in ("SessionNew", "SessionRemoved"):
+            connection.signal_subscribe(
+                "org.freedesktop.login1", "org.freedesktop.login1.Manager", member,
+                "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE,
+                lambda *_a: self._time_tick(), None)
+        connection.signal_subscribe(
+            "org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
+            "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE,
+            self._sleep_changed, None)
         # A network joined, left, or found to be holding the computer back.
         connection.signal_subscribe(
             NM_NAME, "org.freedesktop.DBus.Properties", "PropertiesChanged",
@@ -495,12 +511,66 @@ class Daemon:
 
     # ---- time limits: the minute tick and logind -------------------------
 
-    def _time_tick(self) -> bool:
+    def _time_tick(self) -> None:
+        """Look now: the bus came up, someone signed in or out, or the
+        computer woke. Then run the minute timer only if it is wanted."""
+        self._set_minute_timer(self._time_look())
+
+    def _time_look(self, look=None) -> bool:
+        """One tick (or `look`); returns whether the minute timer is wanted:
+        while someone with a time limit is signed in."""
         try:
-            self.timekeeper.tick()
+            (look or self.timekeeper.tick)()
+            wanted = self.timekeeper.wanted
         except Exception:  # noqa: BLE001 - a bad minute must not stop the clock
             log.exception("time limits: the tick failed")
-        return True  # keep the timeout
+            wanted = True  # unsure means keep watching
+        self._plan_new_day(wanted)
+        return wanted
+
+    def _set_minute_timer(self, wanted: bool) -> None:
+        source = getattr(self, "_time_source", None)
+        if wanted and source is None:
+            self._time_source = GLib.timeout_add_seconds(TICK_SECONDS, self._on_minute)
+        elif not wanted and source is not None:
+            GLib.source_remove(source)
+            self._time_source = None
+
+    def _on_minute(self) -> bool:
+        if self._time_look():
+            return True  # keep the timeout
+        self._time_source = None
+        return False
+
+    def _plan_new_day(self, wanted: bool) -> None:
+        """With the minute timer off, one wake just after midnight while an
+        account's day is used up, to lift its all-day sign-in block."""
+        source = getattr(self, "_day_source", None)
+        if source is not None:
+            GLib.source_remove(source)
+            self._day_source = None
+        if wanted:
+            return  # the minute ticks cross midnight themselves
+        try:
+            delay = self.timekeeper.until_new_day()
+        except Exception:  # noqa: BLE001 - the next sign-in or wake looks again
+            log.exception("time limits: could not work out when the day ends")
+            return
+        if delay is not None:
+            self._day_source = GLib.timeout_add_seconds(
+                max(1, math.ceil(delay)), self._on_new_day)
+
+    def _on_new_day(self) -> bool:
+        self._day_source = None
+        self._time_tick()
+        return False
+
+    def _sleep_changed(self, _conn, _sender, _path, _iface, _signal, params, _data) -> None:
+        going_to_sleep = params.unpack()[0]
+        if not going_to_sleep:
+            # Timers wait on a clock that stops while asleep: midnight may
+            # have passed, or the allowed hours ended, during the sleep.
+            self._time_tick()
 
     def _logind_sessions(self) -> list[Session]:
         """Every logind user session: who, whether it is the active one
@@ -785,10 +855,10 @@ class Daemon:
     def _apply_time(self) -> None:
         """Re-render the sign-in schedule and re-judge everyone signed in,
         so a limit changed in the admin app is live at once."""
-        try:
-            self.timekeeper.policy_changed()
-        except Exception:  # noqa: BLE001 - never let the clock block the firewall path
-            log.exception("time limits could not be re-applied")
+        # Never let the clock block the firewall path: _time_look logs and
+        # carries on. A limit just set for someone signed in starts the
+        # minute timer; the last one removed stops it.
+        self._set_minute_timer(self._time_look(self.timekeeper.policy_changed))
 
     def _apply_mct(self) -> None:
         try:

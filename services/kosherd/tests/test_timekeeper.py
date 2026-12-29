@@ -42,6 +42,11 @@ class Rig:
     def signed_in(self, *uids, idle=False):
         self.sessions = [tk.Session(id=f"s{uid}", uid=uid, idle=idle) for uid in uids]
 
+    def sign_in(self, *uids):
+        """A sign-in as kosherd sees it: logind's SessionNew runs a tick."""
+        self.signed_in(*uids)
+        self.keeper.tick()
+
     def run(self, minutes=1):
         for _ in range(minutes):
             self.now += 60
@@ -61,7 +66,7 @@ def two_hours(uid=YOSEF, name="yosef", **time_settings):
 def test_active_minutes_count_and_idle_ones_do_not(tmp_path):
     rig = Rig(tmp_path, [two_hours()])
     rig.keeper.tick()                      # the first tick only takes the time
-    rig.signed_in(YOSEF)
+    rig.sign_in(YOSEF)
     rig.run(10)
     assert rig.used(YOSEF) == 10 * 60
     rig.signed_in(YOSEF, idle=True)
@@ -121,9 +126,8 @@ def test_a_warning_is_only_for_somebody_who_is_signed_in(tmp_path):
     rig.keeper.usage.add(YOSEF, 110 * 60, rig.now)
     rig.run(1)
     assert rig.warned == [], "nobody at the keyboard to warn"
-    rig.signed_in(YOSEF)
-    rig.run(1)
-    assert rig.warned == [(YOSEF, 9, "limit")], "one minute was charged after the sign-in"
+    rig.sign_in(YOSEF)
+    assert rig.warned == [(YOSEF, 10, "limit")], "warned as they sign in"
 
 
 def test_loosening_the_limit_puts_the_warnings_back(tmp_path):
@@ -229,7 +233,7 @@ def test_the_snapshot_says_where_everyone_stands(tmp_path):
         UserPolicy(uid=RIVKY, username="rivky", mode="filtered"),
     ])
     rig.keeper.tick()
-    rig.signed_in(YOSEF)
+    rig.sign_in(YOSEF)
     rig.run(30)
     snap = rig.keeper.snapshot()
     assert snap["1000"] == {"admin": True, "limited": False, "used": 0, "signed_in": False}
@@ -257,3 +261,61 @@ def test_the_default_recorder_writes_the_activity_log(monkeypatch):
                         lambda *args, **kw: written.append((args, kw)) or True)
     tk.Timekeeper._record_activity(YOSEF, tl.WHY_LIMIT)
     assert written == [(("kosherd", tk.activity.TIME, YOSEF), {"why": tl.WHY_LIMIT})]
+
+
+# -- only while someone limited is signed in ---------------------------------
+
+def test_the_minute_tick_is_wanted_only_while_someone_limited_is_signed_in(tmp_path):
+    admin = UserPolicy(uid=ABBA, username="abba", mode="filtered", admin=True,
+                       time={"daily_minutes": 120})
+    rig = Rig(tmp_path, [two_hours(), admin])
+    rig.keeper.tick()
+    assert not rig.keeper.wanted, "nobody is signed in"
+    rig.signed_in(ABBA)
+    rig.keeper.tick()
+    assert not rig.keeper.wanted, "an administrator is never limited"
+    rig.signed_in(YOSEF)
+    rig.keeper.tick()
+    assert rig.keeper.wanted
+
+
+def test_the_time_signed_out_is_not_charged_when_they_come_back(tmp_path):
+    rig = Rig(tmp_path, [two_hours()])
+    rig.signed_in(YOSEF)
+    rig.keeper.tick()
+    rig.run(10)
+    rig.sessions = []
+    rig.keeper.tick()                      # SessionRemoved: the timer stops
+    rig.now += 90                          # no ticks
+    rig.sign_in(YOSEF)
+    assert rig.used(YOSEF) == 10 * 60
+    rig.run(1)
+    assert rig.used(YOSEF) == 11 * 60
+
+
+def test_a_used_up_day_asks_for_a_wake_just_after_midnight(tmp_path):
+    rig = Rig(tmp_path, [two_hours()])
+    rig.keeper.tick()
+    assert rig.keeper.until_new_day() is None, "nothing is used up"
+    rig.signed_in(YOSEF)
+    rig.run(121)
+    rig.sessions = []
+    rig.run(2)                             # locked, then signed out
+    assert YOSEF in rig.confs[-1]
+    midnight = local(2026, 9, 15, 0)
+    delay = rig.keeper.until_new_day()
+    assert delay == midnight - rig.now + tk.NEW_DAY_MARGIN
+    rig.now += delay
+    rig.keeper.tick()                      # the wake
+    assert YOSEF not in rig.confs[-1], "a new day lifts the all-day block"
+    assert rig.keeper.until_new_day() is None
+
+
+def test_a_sign_in_that_got_past_the_block_while_the_timer_was_off_is_refused(tmp_path):
+    rig = Rig(tmp_path, [two_hours()])
+    rig.keeper.tick()                      # nobody here: the timer is off
+    rig.keeper.usage.add(YOSEF, 120 * 60, rig.now)   # the day is used up
+    rig.now += 3600
+    rig.sign_in(YOSEF)
+    assert rig.terminated == [YOSEF]
+    assert rig.recorded == [(YOSEF, tl.WHY_LOGIN)]
