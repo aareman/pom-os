@@ -169,7 +169,7 @@ RUN dnf -y install dnsmasq nftables python3-gobject python3-jsonschema python3-p
         # outside GNOME.
         gnome-shell-extension-dash-to-panel gnome-shell-extension-appindicator \
         gnome-shell-extension-user-theme \
-        niri noctalia xdg-desktop-portal-gtk \
+        niri noctalia xdg-desktop-portal-gtk gtk-layer-shell \
         # Typing into other windows on the desktops without GNOME's Remote
         # Desktop portal: Hex (the Store's dictation app) pastes there with
         # wtype over the virtual-keyboard protocol, and wl-clipboard is its
@@ -788,7 +788,7 @@ RUN set -- /tmp/kosherd /tmp/search; \
     for project in /tmp/apps/*/pyproject.toml; do set -- "$@" "${project%/*}"; done; \
     python3 -m pip install --prefix=/usr --no-deps "$@" \
     && rm -rf /tmp/kosherd /tmp/search /tmp/apps \
-    && chmod 755 /usr/bin/kosher-setup-session \
+    && chmod 755 /usr/bin/kosher-setup-session /usr/bin/kosher-login-splash \
     && systemctl enable kosher-firstboot.service \
     # Every graphical sign-in applies that account's desktop layout.
     && systemctl --global enable kosher-layout.service \

@@ -69,3 +69,18 @@ def test_the_unit_runs_with_every_graphical_session():
     assert "PartOf=graphical-session.target" in unit
     assert "systemctl --global enable kosher-shell.service" in CONTAINERFILE.read_text()
     assert os.access(SCRIPT, os.X_OK)
+
+
+def test_a_branded_loading_screen_covers_the_advanced_desktops_startup():
+    splash = REPO / "os-image/files/usr/bin/kosher-login-splash"
+    assert os.access(splash, os.X_OK)
+    text = splash.read_text()
+    for needle in ("/usr/share/backgrounds/kosheros/kosheros.png",
+                   "GtkLayerShell.Layer.BACKGROUND",
+                   "Starting your desktop"):
+        assert needle in text
+    assert "chmod 755 /usr/bin/kosher-setup-session /usr/bin/kosher-login-splash" \
+        in CONTAINERFILE.read_text()
+    assert "gtk-layer-shell" in CONTAINERFILE.read_text()
+    # A personal compositor config without a shell still gets the splash.
+    assert "kosher-login-splash" in SCRIPT.read_text()
