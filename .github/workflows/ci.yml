@@ -60,8 +60,8 @@ jobs:
         # The daemon imports gi at module level, so every test that touches
         # it needs PyGObject. The distro's python3-gi is the dependable way
         # to get it (pip would build it from source); the runner's system
-        # Python is 3.12, the same as the dev shell. nftables: test_nft.py
-        # syntax-checks the rendered ruleset with the real parser.
+        # Python is 3.12, a version behind the dev shell's. nftables:
+        # test_nft.py syntax-checks the rendered ruleset with the real parser.
         run: |
           sudo apt-get update
           sudo apt-get install -y python3-gi gir1.2-glib-2.0 python3-pip nftables
