@@ -91,6 +91,30 @@ def test_a_disguise_inside_markup_is_still_caught():
         assert wl().contains_any(text), text
 
 
+def test_ordinary_pairs_of_words_are_not_a_spaced_out_one():
+    words = Wordlist({"puta": "x", "gook": "x", "fuck": "x"})
+    for text in ("no way to put a limit on it", "Put as much as you like", "go ok", "put\na lid on it"):
+        assert words.clean(text) == (text, 0), text
+    for text in ("p u t a", "pu ta", "p.u.t.a", "puta", "f uck", "fu ck", "f u c k"):
+        assert words.contains_any(text), text
+
+
+def test_a_programmers_note_marker_is_not_a_listed_word():
+    words = Wordlist({"xxx": "explicit"})
+    for text in ("# XXX fix this", "    # XXX: later", "// XXX", "/* XXX why */", "x = 1  # XXX"):
+        assert words.clean(text) == (text, 0), text
+    for text in ("xxx videos", "XXX videos", "# xxx videos", "#XXX", "see XXX", "https://XXX"[8:]):
+        assert words.contains_any(text), text
+
+
+def test_where_a_word_is_can_be_told_without_the_word():
+    words = Wordlist({"damn": "darn"})
+    assert words.locate("a fine day") is None
+    assert words.locate("oh damn it, d*mn") == (3, "as written")
+    assert words.locate("oh d*mn") == (3, "in a disguised form")
+    assert words.locate("oh d a m n") == (3, "split by a space")
+
+
 def test_markup_around_a_replaced_word_survives():
     assert wl().clean("# a **damn** *f*ck* shame #1")[0] == "# a **darn** *freak* shame #1"
 

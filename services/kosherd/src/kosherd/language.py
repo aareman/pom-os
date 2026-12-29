@@ -67,8 +67,16 @@ _LEADING = re.compile(
 _HIDDEN = "\0"
 
 
+# Programmers mark a line to come back to with three capital X's straight
+# after the comment sign. Only there, and only in capitals: anywhere else
+# the same letters mean what the list says they mean.
+_NOTE_TO_SELF = re.compile(r"(?:(?<!\S)#+[ \t]+|//[ \t]*|/\*+[ \t]*|<!--[ \t]*)(XXX)(?!\w)")
+
+
 def _hide_markup(text: str) -> str:
     """The text with its comment, list and emphasis markers blanked out."""
+    if "XXX" in text:
+        text = _NOTE_TO_SELF.sub(lambda m: m[0][:-3] + _HIDDEN * 3, text)
     if "*" not in text and "#" not in text:
         return text
     if "*" in text:
@@ -303,9 +311,16 @@ class Wordlist:
         """The listed words this text holds, each once, in order of first
         appearance. What the admin app and the list sweep show a person."""
         found: dict[str, None] = {}
-        for word in self._hits(text):
+        for word, _match in self._hits(text):
             found.setdefault(word)
         return list(found)
+
+    def locate(self, text: str) -> tuple[int, str] | None:
+        """Where the first listed word is and how it is written, without
+        saying which word: for a log or a notice."""
+        places = [(match.start(), how_written(match.group(0)))
+                  for _word, match in self._hits(text)]
+        return min(places, default=None)
 
     def _hits(self, text: str):
         if not self._patterns or not text:
@@ -315,7 +330,24 @@ class Wordlist:
             for match in pattern.finditer(text):
                 word = self._matched_word(match)
                 if word is not None and plausible(word, match.group(0)):
-                    yield word
+                    yield word, match
+
+
+# Ordinary words that happen to spell a listed one when read across the
+# space between them, most of them entries from another language. Padding
+# is how "f u c k" is caught, so it stays; these pairs are what people
+# write every day. Checked against every entry that splits into two common
+# English words.
+ORDINARY_PAIRS = frozenset({
+    "put a", "put as", "via do", "go ok", "you pin", "strip per", "sub normal",
+})
+
+
+def how_written(found: str) -> str:
+    """How a match was written, for a log that must not repeat the word."""
+    if any(ch.isspace() for ch in found):
+        return "split by a space"
+    return "as written" if found.isalpha() else "in a disguised form"
 
 
 def plausible(word: str, found: str) -> bool:
@@ -326,6 +358,8 @@ def plausible(word: str, found: str) -> bool:
     letters must be there as letters: sh1t and f*ck pass, 8008 is not
     "boob", and 63c1 in a run of SVG path data is not "geci".
     """
+    if " ".join(found.lower().split()) in ORDINARY_PAIRS:
+        return False
     letters = sum(ch.isalpha() for ch in word)
     return sum(ch.isalpha() for ch in found) * 2 >= letters
 
