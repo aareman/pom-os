@@ -97,6 +97,28 @@ def test_a_stuck_scan_times_out_and_the_next_one_gets_a_fresh_worker():
         scanner.close()
 
 
+def test_pages_waiting_behind_stuck_ones_are_still_read():
+    # They were cancelled along with the stuck workers, and CancelledError
+    # is no Exception: such a page was neither retried nor refused.
+    scanner = _scanner(timeout=3.0)
+
+    async def main():
+        await scanner.scan_page(PAGE, "off", True, 200_000)   # the workers are up
+        stuck = [asyncio.create_task(scanner._run(_sleep_forever, None)) for _ in range(2)]
+        await asyncio.sleep(1.5)
+        waiting = [asyncio.create_task(scanner.scan_page(PAGE, "off", True, 200_000))
+                   for _ in range(8)]
+        return (await asyncio.gather(*stuck, return_exceptions=True),
+                await asyncio.gather(*waiting, return_exceptions=True))
+
+    try:
+        stuck, waiting = asyncio.run(main())
+    finally:
+        scanner.close()
+    assert all(isinstance(error, textscan.ScanTimeout) for error in stuck)
+    assert waiting == [textscan.scan_page(*_lists(), PAGE, "off", True, 200_000)] * 8
+
+
 def _die(*_args):
     import os
     os._exit(1)

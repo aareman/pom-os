@@ -162,7 +162,10 @@ class TextScanner:
                 process.kill()
             except Exception:  # noqa: BLE001 - already gone
                 pass
-        pool.shutdown(wait=False, cancel_futures=True)
+        # Not cancel_futures: a cancelled scan raises CancelledError, which is
+        # no Exception, so _run would neither retry nor refuse the page. Left
+        # alone, the scans still waiting fail as a broken pool and are retried.
+        pool.shutdown(wait=False)
 
     def start(self) -> None:
         """Start the workers now, so the first page does not wait for them."""
