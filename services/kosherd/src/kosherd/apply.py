@@ -18,7 +18,8 @@ from pathlib import Path
 
 from . import categories as categories_mod
 from . import (buildsources, containers, dns, lists, mitmca, nft, nixdaemon,
-               paymentsecurity, sshin, syncthing, tailnet, testvm, whitelists)
+               paymentsecurity, powersave, sshin, syncthing, tailnet, testvm,
+               whitelists)
 from . import search as search_mod
 from .policy import DEVELOPER_REGISTRIES, INSPECTED_MODES, PROXIED_MODES, SAFESEARCH_MODES, UNFILTERED_MODES, Policy
 
@@ -81,7 +82,8 @@ def channel_search_uid() -> int | None:
         return None
 
 
-def write_mitm_rules(policy: Policy, tailnet_allowed: tuple[str, ...] | None = None) -> None:
+def write_mitm_rules(policy: Policy, tailnet_allowed: tuple[str, ...] | None = None,
+                     battery_saver: bool = False) -> None:
     """Render what the unprivileged proxy needs: per-uid rules and categories.
 
     The proxy never sees the policy itself — only what it must enforce,
@@ -90,6 +92,11 @@ def write_mitm_rules(policy: Policy, tailnet_allowed: tuple[str, ...] | None = N
     `system_allowed` is what no category blocks for anybody: Tailscale's
     sites and the tailnet's names while it is set up (tailnet.allowance,
     #211). Only categories: rules, picture and text scoring still apply.
+
+    While `battery_saver` is true, every inspected account's entry tells
+    the proxy to block all pictures rather than run the detector (its
+    media level is treated as "all"; an account that chose no filtering
+    still sees pictures).
     """
     if tailnet_allowed is None:
         tailnet_allowed = tailnet.allowed()
@@ -130,6 +137,8 @@ def write_mitm_rules(policy: Policy, tailnet_allowed: tuple[str, ...] | None = N
                                         *(DEVELOPER_REGISTRIES if user.developer_tools else ()),
                                         *tailnet_allowed],
                          lan_hosts=list(user.lan_hosts))
+        if battery_saver and user.mode in INSPECTED_MODES:
+            per_user[str(user.uid)]["battery_saver"] = True
     listen_ports = sorted(ports.values())
     if channel_search_uid() is not None:
         per_user["channel-search"] = {
@@ -447,7 +456,12 @@ def apply_policy(policy: Policy) -> None:
     except Exception:  # noqa: BLE001 - never leave the rest unapplied
         log.exception("could not bring the test machines' networks in line")
 
-    write_mitm_rules(policy, allowed)
+    try:
+        battery_saver = powersave.saver_enabled()
+    except Exception:  # noqa: BLE001 - a missing power service is not a reason to filter less
+        log.debug("could not read the power profile", exc_info=True)
+        battery_saver = False
+    write_mitm_rules(policy, allowed, battery_saver=battery_saver)
     # The proxy runs for a filtered account — and wherever Nix is installed,
     # because the build users' fetches go through it (#123): a stopped proxy
     # would refuse every build, not let it through.

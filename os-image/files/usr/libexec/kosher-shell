@@ -14,6 +14,14 @@ case "${XDG_CURRENT_DESKTOP:-}" in
 esac
 command -v noctalia >/dev/null 2>&1 || exit 0
 
+# A personal compositor configuration may have no shell or splash at all:
+# cover the wait with the branded loading screen (one instance per session,
+# so a compositor that already started it is left alone).
+if command -v kosher-login-splash >/dev/null 2>&1 && \
+        ! pgrep -u "$(id -u)" -x noctalia >/dev/null; then
+    kosher-login-splash >/dev/null 2>&1 &
+fi
+
 i=0
 while [ "$i" -lt 15 ]; do
     pgrep -u "$(id -u)" -x noctalia >/dev/null && exit 0

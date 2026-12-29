@@ -411,7 +411,9 @@ def test_the_helper_runs_at_every_graphical_sign_in():
 
 def test_the_niri_session_starts_the_shell_and_reads_the_system_keyboard():
     text = NIRI_CONFIG.read_text()
+    assert re.search(r'^spawn-at-startup "kosher-login-splash"', text, re.M)
     assert re.search(r'^spawn-at-startup "noctalia"', text, re.M)
+    assert 'background-color "#291120"' in text
     assert "waybar" not in text
     # An empty xkb block means niri takes the layout from localectl, which
     # is where the wizard and GNOME Settings put it — so Hebrew is there
@@ -474,7 +476,8 @@ def test_umbriels_own_starter_config_is_the_kosheros_one():
     assert over > files_in
     assert "cmp /etc/xdg/umbriel/config.toml /usr/share/umbriel/config.toml" in CONTAINERFILE
     ours = (ROOT / "os-image/files/etc/xdg/umbriel/config.toml").read_text()
-    for key in ('autostart = ["noctalia"]', '"Mod+Shift+Slash" = "cheatsheet-toggle"',
+    for key in ('autostart = ["kosher-login-splash", "noctalia"]',
+                '"Mod+Shift+Slash" = "cheatsheet-toggle"',
                 '"Mod+Shift+Comma" = "spawn:noctalia msg settings-toggle"'):
         assert key in ours, key
 
@@ -500,7 +503,9 @@ def _hyprland_binds(text):
 def test_the_hyprland_session_starts_the_shell_and_the_session_target():
     text = HYPRLAND_CONFIG.read_text()
     start = re.search(r'hl\.on\("hyprland\.start", function\(\)(.*?)\nend\)', text, re.S).group(1)
+    assert 'hl.exec_cmd("kosher-login-splash")' in start
     assert 'hl.exec_cmd("noctalia")' in start
+    assert "background_color         = 0x291120" in text
     assert "systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP" in start
     assert "systemctl --user start kosher-hyprland-session.target" in start
     unit = (FILES / "usr/lib/systemd/user/kosher-hyprland-session.target").read_text()
@@ -526,7 +531,7 @@ def test_the_hyprland_keyboard_and_shell_binds():
 
 def test_the_umbriel_session_starts_the_shell_with_the_same_keys():
     doc = tomllib.loads(UMBRIEL_CONFIG.read_text())  # a repeated key fails here
-    assert doc["general"]["autostart"] == ["noctalia"]
+    assert doc["general"]["autostart"] == ["kosher-login-splash", "noctalia"]
     assert doc["events"]["lid_close"] == "noctalia msg session lock"
     assert doc["input"]["keyboard"]["layout"] == "us,il"
     assert doc["input"]["keyboard"]["options"] == "grp:alt_shift_toggle"

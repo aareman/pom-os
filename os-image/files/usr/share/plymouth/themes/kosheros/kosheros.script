@@ -1,9 +1,11 @@
 # POM OS boot splash: logo, a real progress bar, and status text.
 #
-# Plymouth reports a boot fraction estimated from previous boots (it keeps a
-# cache). The first boot after installation has no cache, so rather than sit
-# at zero or jump to full, the bar creeps toward 90% to say "working" without
-# claiming to be finished, and switches to the real fraction once one arrives.
+# Plymouth estimates its boot fraction from previous boots (it keeps a cache).
+# On a fresh install that cache is empty and its default assumes a 60-second
+# boot, so a normal 10-second boot reached only about 20% before the desktop
+# appeared. We therefore use Plymouth's real fraction only when it is ahead
+# of our own smooth time-based estimate, which reaches about 90% by the time
+# a normal sign-in appears and never stalls in the low percentages.
 #
 # The bar is drawn from two scaled images because Plymouth's script language
 # cannot create solid-colour images: bar-track.png and bar-fill.png.
@@ -96,15 +98,25 @@ fun refresh_callback() {
     if (have_real_progress) {
         draw_fill(fraction);
     } else {
-        # Asymptotic crawl: fast at first, never reaching the end.
-        draw_fill((1 - (1 / (1 + ticks / 900))) * 0.9);
+        # Asymptotic crawl until the first progress callback arrives.
+        draw_fill((1 - (1 / (1 + ticks / 180))) * 0.9);
     }
 }
 Plymouth.SetRefreshFunction(refresh_callback);
 
+# Smooth estimate from elapsed seconds: about 50% at 5s, 75% at 10s,
+# 90% at 15s, and close to full as the desktop starts. It never pretends
+# to be finished, and Plymouth's cached real fraction wins whenever ahead.
+fun estimated_fraction(seconds) {
+    if (seconds <= 0) return 0;
+    squeeze = 1 + seconds / 5;
+    return 1 - 1 / (squeeze * squeeze);
+}
+
 fun boot_progress_callback(duration, progress_fraction) {
-    if (progress_fraction > 0.01) {
-        have_real_progress = 1;
+    have_real_progress = 1;
+    fraction = estimated_fraction(duration);
+    if (progress_fraction > fraction) {
         fraction = progress_fraction;
     }
 }

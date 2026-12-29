@@ -62,6 +62,7 @@
     { "ref": "nixpkgs#gemini-cli", "name": "Gemini CLI", "summary": "Google's Gemini, in the terminal", "categories": ["Development", "ConsoleOnly"], "exec": "gemini" },
     { "ref": "nixpkgs#github-copilot-cli", "name": "Copilot CLI", "summary": "GitHub Copilot, in the terminal", "categories": ["Development", "ConsoleOnly"], "exec": "copilot" },
     { "ref": "nixpkgs#opencode", "name": "OpenCode", "summary": "An open coding agent for the terminal", "categories": ["Development", "ConsoleOnly"], "exec": "opencode" },
+    { "ref": "nixpkgs#opencode-desktop", "name": "OpenCode Desktop", "summary": "OpenCode's coding agent as a desktop app", "categories": ["Development", "IDE"] },
     { "ref": "nixpkgs#aider-chat", "name": "Aider", "summary": "Pair programming with an AI, in the terminal", "categories": ["Development", "ConsoleOnly"], "exec": "aider" },
     { "ref": "nixpkgs#cursor-cli", "name": "Cursor CLI", "summary": "Cursor's agent, in the terminal", "categories": ["Development", "ConsoleOnly"], "exec": "cursor-agent" },
     { "ref": "nixpkgs#antigravity-cli", "name": "Antigravity CLI", "summary": "Antigravity's agent, in the terminal", "categories": ["Development", "ConsoleOnly"], "exec": "agy" },

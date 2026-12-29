@@ -62,13 +62,15 @@ The environment points at the system bundle
 authority once inspection is set up and is Fedora's ordinary bundle
 otherwise, so it is harmless on an account that is not inspected.
 
-**AI tools and editors.** Claude Code, Codex, OpenCode, Gemini CLI,
-Copilot (the command line and the desktop app), Aider, the GitHub CLI,
-Cursor, Antigravity and Neovim are on the Store's Developer tools shelf.
+**AI tools and editors.** Claude Code, Codex, OpenCode (the terminal
+agent and its desktop app), Gemini CLI, Copilot (the command line and the
+desktop app), Aider, the GitHub CLI, Cursor, Antigravity and Neovim are on
+the Store's Developer tools shelf.
 Most of them have no Flatpak, so they come from upstream nixpkgs instead
-of Flathub: an entry whose ref is `nixpkgs#<package>` is installed by
-kosherd into the asking account's own Nix profile, as that account, under
-the same approval rule as any other app. Nobody else's account sees it,
+of Flathub: an entry whose ref is `nixpkgs#<package>` (OpenCode Desktop
+is `nixpkgs#opencode-desktop`) is installed by kosherd into the asking
+account's own Nix profile, as that account, under the same approval rule
+as any other app. Nobody else's account sees it,
 and an account on "No internet" cannot install one, because the Nix
 daemon refuses it. The licence an unfree tool (Claude Code, Cursor,
 Copilot) comes with is the publisher's and the person installing agrees

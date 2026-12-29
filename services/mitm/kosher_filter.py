@@ -289,6 +289,7 @@ class PolicyCache:
         self._calm: dict[int, dict] = {}
         self._system_allowed: dict[int, tuple] = {}
         self._build_developers: list[dict] | None = None
+        self._battery_saver = False
         self._fallback = _fail_closed_entry()
         self._portal_path = path.with_name(PORTAL_PATH.name)
         self._portal_stamp: int | None = None
@@ -360,8 +361,14 @@ class PolicyCache:
 
     def media_level_for(self, uid: int | None) -> str:
         if not self._is_known(uid):
-            return self._fallback["media_level"]
-        return self._media.get(uid, "none")
+            level = self._fallback["media_level"]
+        else:
+            level = self._media.get(uid, "none")
+        # Battery saver: skip the picture detector and hide every picture
+        # instead. An account configured to show all pictures stays as it is.
+        if self._battery_saver and level != "none":
+            return "all"
+        return level
 
     def cover_style_for(self, uid: int | None) -> str:
         if not self._is_known(uid):
@@ -423,6 +430,7 @@ class PolicyCache:
         system_allowed: dict[int, tuple] = {}
         by_port: dict[int, int] = {}
         build_developers: list[dict] | None = None
+        battery_saver = False
         doc = {**doc, "wifi-sign-in": _fail_closed_entry()}
         for uid_text, raw in doc.items():
             try:
@@ -440,6 +448,8 @@ class PolicyCache:
                 lan_hosts[uid] = tuple(webguard.normalize_lan_hosts(entry.get("lan_hosts", ())))
                 blocked[uid] = list(entry.get("blocked_categories", []))
                 media[uid] = entry.get("media_level", "none")
+                if entry.get("battery_saver") is True:
+                    battery_saver = True
                 cover[uid] = entry.get("cover_style", "frost")
                 if entry.get("filter_ai") is False:
                     ai_off.add(uid)
@@ -471,6 +481,7 @@ class PolicyCache:
         self._calm = calm
         self._system_allowed = system_allowed
         self._build_developers = build_developers
+        self._battery_saver = battery_saver
         self._known = set(rules)
         self._by_port = by_port
         self._mtime = mtime

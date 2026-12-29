@@ -172,6 +172,42 @@ def test_cache_reads_media_level_and_youtube(addon, tmp_path):
     assert cache.media_level_for(4242) == "immodest"
 
 
+def test_battery_saver_blocks_all_pictures_instead_of_judging_them(addon, tmp_path):
+    path = _rules_file(tmp_path, {
+        "1001": {"rules": [], "blocked_categories": [], "media_level": "immodest",
+                 "battery_saver": True},
+        "1002": {"rules": [], "blocked_categories": [], "media_level": "none"},
+    })
+    cache = addon.PolicyCache(path)
+    assert cache.media_level_for(1001) == "all"
+    # An account that asked to see everything still sees it.
+    assert cache.media_level_for(1002) == "none"
+    # The fail-closed floor hides all too rather than running the detector.
+    assert cache.media_level_for(4242) == "all"
+
+
+def test_battery_saver_hides_a_picture_without_calling_the_detector(addon, tmp_path):
+    path = _rules_file(tmp_path, {
+        "1001": {"rules": [], "blocked_categories": [], "media_level": "immodest",
+                 "battery_saver": True},
+    })
+    cache = addon.PolicyCache(path)
+    filt = addon.KosherFilter.__new__(addon.KosherFilter)
+    filt.policy = cache
+    called = []
+    filt.vision = types.SimpleNamespace(verdict=lambda body: called.append("judged"))
+
+    class Response:
+        content = b"x" * 10000
+        headers = {"content-type": "image/jpeg"}
+
+    flow = types.SimpleNamespace(request=types.SimpleNamespace(
+        pretty_host="example.com", headers={}), response=Response())
+    level = filt.policy.media_level_for(1001)
+    assert filt._image_initial_action(flow, 1001, level) == "hide"
+    assert not called
+
+
 def test_youtube_restrict_header_per_level(addon):
     assert addon.YouTube.restrict_header({"restrict": "strict"}) == "Strict"
     assert addon.YouTube.restrict_header({"restrict": "moderate"}) == "Moderate"

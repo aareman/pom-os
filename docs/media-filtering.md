@@ -24,7 +24,10 @@ whether image search results are shown at all.
 
 `all` is the only level that needs no judgement, so it is the only one that
 is right every time. Every level below it depends on a detector and will
-sometimes be wrong in both directions. `people` leans on the one thing the
+sometimes be wrong in both directions. While the desktop is in its
+battery-saver power profile, every account whose level is not `none` is
+treated as `all`: the detector does not run, and pictures are simply
+hidden. Accounts set to `none` still show pictures. `people` leans on the one thing the
 detector is reliable about, whether there is a person in the picture, and
 asks nothing about what they wear. Landscapes, products, diagrams and text
 keep showing at `people`; photographs of anyone, in anything, do not.

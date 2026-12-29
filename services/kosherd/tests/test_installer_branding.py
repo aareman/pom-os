@@ -270,6 +270,15 @@ def test_the_boot_splash_speaks_in_sentences_not_unit_names():
     for unit, words in said.items():
         assert words.endswith("…") and "service" not in words.lower(), (unit, words)
         assert words[0].isupper(), words
+    # The splash must not put the filter on screen as the reason boot is slow.
+    assert not any("filter" in words.lower() for words in said.values()), said
+
+
+def test_the_boot_bar_follows_a_smooth_estimate_not_only_plymouths_cached_fraction():
+    script = (ROOT / "os-image/files/usr/share/plymouth/themes/kosheros/kosheros.script").read_text()
+    assert "fun estimated_fraction(seconds)" in script
+    assert "fraction = estimated_fraction(duration);" in script
+    assert "if (progress_fraction > fraction)" in script
 
 
 def test_the_disk_password_is_asked_on_the_splash():
