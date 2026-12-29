@@ -239,7 +239,11 @@ jobs:
           (sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils uidmap \
              && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0) > apt.log 2>&1 &
           apt=$!
-          (nix profile install nixpkgs#devenv && devenv shell -- true) > devenv.log 2>&1 &
+          # devenv from the nixpkgs revision devenv.lock pins, not whatever
+          # nixpkgs-unstable is today: that is sometimes ahead of its binary
+          # cache, and then devenv is compiled here, or fails to compile.
+          rev="$(jq -er '.nodes["nixpkgs-src"].locked.rev' devenv.lock)"
+          (nix profile install "github:NixOS/nixpkgs/$rev#devenv" && devenv shell -- true) > devenv.log 2>&1 &
           dev=$!
           failed=0
           wait "$apt" || { failed=1; cat apt.log; }
