@@ -27,3 +27,27 @@ pull-request descriptions, issue comments, documentation, and UI text.
 
 Use plain, complete sentences. Explain the outcome in language a parent
 can understand, with technical details where they help verify the result.
+
+## Debugging on a POM OS machine
+
+There is no sudo or root on a POM OS machine, so `journalctl -u ...`,
+`coredumpctl` and `run0` will not show the filter's logs. Use the
+read-only commands kosherd provides to an account in `kosher-admin`:
+
+```sh
+kosherctl log -n 2000            # recent journal of kosher-mitm, kosherd and kosher-dns
+kosherctl log -n 2000 -g Watchdog  # matching lines among the last 2000 (default 200)
+kosherctl system health          # each failed system service and its last lines
+```
+
+`kosherctl log` includes systemd's own messages about these units: restarts,
+watchdog timeouts, and the stack trace systemd-coredump prints when one
+of them dumps core. When browsing stalls for everyone and then recovers,
+look for `Watchdog timeout` on `kosher-mitm`. The stack of the main thread
+in the core dump shows where the filter's event loop was stuck.
+
+Pages pass through the filter's single event loop, so any slow work on a
+page (for example, a regular expression that backtracks over the whole
+page) stops every page for every account. Keep per-page work linear in
+the page size, and add a timing regression test for the input that was
+slow.
