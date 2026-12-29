@@ -39,8 +39,9 @@ def test_refs_are_flatpak_ids_nixpkgs_packages_or_known_builds_and_unique():
 def test_the_ai_tools_and_editors_come_from_nixpkgs():
     # Issue #34: most have no Flatpak. The shelf a developer finds.
     nix = {a["ref"] for a in APPS if a["ref"].startswith("nixpkgs#")}
-    for package in ("claude-code", "codex", "opencode", "gemini-cli", "github-copilot-cli",
-                    "github-copilot-app", "aider-chat", "gh", "code-cursor", "cursor-cli",
+    for package in ("claude-code", "codex", "opencode", "opencode-desktop",
+                    "gemini-cli", "github-copilot-cli", "github-copilot-app",
+                    "aider-chat", "gh", "code-cursor", "cursor-cli",
                     "antigravity", "antigravity-cli", "neovim"):
         assert f"nixpkgs#{package}" in nix, package
     # ...and every one of them sits on the Developer tools shelf, not on
