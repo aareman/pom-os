@@ -93,6 +93,11 @@
       <arg direction="in" type="b" name="enabled"/>
       <arg direction="in" type="s" name="guardian_password"/>
     </method>
+    <method name="SetFilterAITools">
+      <arg direction="in" type="i" name="uid"/>
+      <arg direction="in" type="b" name="enabled"/>
+      <arg direction="in" type="s" name="guardian_password"/>
+    </method>
     <method name="SetLanguageFilter">
       <arg direction="in" type="i" name="uid"/>
       <arg direction="in" type="s" name="setting"/>

@@ -26,6 +26,9 @@ class Policy:
     def filter_ai_for(self, uid):
         return True
 
+    def filter_ai_tools_for(self, uid):
+        return True
+
     def language_filter_for(self, uid):
         return self.language
 
@@ -289,7 +292,89 @@ def test_a_refusal_is_written_to_the_activity_log(monkeypatch: pytest.MonkeyPatc
     assert BLOCKED_TEXT.encode() in output and b"damn" not in output
     assert noted == [{"kind": "block", "uid": 1000,
                       "url": "https://chatgpt.com/unauth-mweb/conversation/updates",
-                      "why": "ai:language"}]
+                      "why": "ai:language",
+                      "detail": "a word on the language list (as written), near character 1"}]
+
+
+def anthropic_json(addon: AIFilter, content: list) -> http.HTTPFlow:
+    flow = flow_for("https://api.anthropic.com/v1/messages", body=json.dumps(
+        {"type": "message", "id": "m", "content": content}).encode(), **{"content-type": "application/json"})
+    addon.responseheaders(flow)
+    assert flow.response.stream is False
+    addon.response(flow)
+    return flow
+
+
+def test_a_whole_refused_answer_is_an_error_a_tool_does_not_ask_for_again() -> None:
+    # Given an answer sent as one document, on an account that blocks bad language.
+    addon = AIFilter(Owner(language="block"))
+    flow = anthropic_json(addon, [{"type": "text", "text": "oh damn"}])
+    assert flow.response.status_code == 400 and flow.response.headers["x-should-retry"] == "false"
+    error = json.loads(flow.response.content)["error"]
+    assert error["message"].startswith(BLOCKED_TEXT) and "near character 4" in error["message"]
+    assert "damn" not in flow.response.text
+    assert flow.response.headers["content-length"] == str(len(flow.response.content))
+    # And one that passes is an ordinary answer.
+    good = anthropic_json(addon, [{"type": "text", "text": "oh well"}])
+    assert good.response.status_code == 200 and json.loads(good.response.content)["content"][0]["text"] == "oh well"
+
+
+def test_a_refused_reply_ends_as_an_answer_that_tells_the_assistant_why() -> None:
+    # Given a reply that runs over the content level in its second block.
+    def event(data: dict) -> bytes:
+        return f"event: {data['type']}\ndata: {json.dumps(data)}\n\n".encode()
+
+    def block(index: int, text: str) -> bytes:
+        return (event({"type": "content_block_start", "index": index, "content_block": {"type": "text", "text": ""}})
+                + event({"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": text}})
+                + event({"type": "content_block_stop", "index": index}))
+    wire = (event({"type": "message_start", "message": {"id": "m", "role": "assistant", "content": []}})
+            + block(0, "A fine start.") + block(1, "restricted content") + block(2, "after"))
+    # However the bytes are cut, what was checked arrives and the message ends properly.
+    for size in (len(wire), 40):
+        flow = flow_for("https://api.anthropic.com/v1/messages", **{"content-type": "text/event-stream"})
+        AIFilter(Owner()).responseheaders(flow)
+        sent = drive(flow, *(wire[i:i + size] for i in range(0, len(wire), size))).decode()
+        events = [json.loads(line[6:]) for line in sent.splitlines() if line.startswith("data: ")]
+        text = "".join(e["delta"].get("text", "") for e in events if e["type"] == "content_block_delta")
+        assert text.startswith("A fine start.") and "restricted content" not in sent and "after" not in text
+        assert "withheld by this account's content filter" in text and "content level" in text
+        opened = [e["index"] for e in events if e["type"] == "content_block_start"]
+        assert opened == [e["index"] for e in events if e["type"] == "content_block_stop"] == [0, 1]
+        assert [e["type"] for e in events[-2:]] == ["message_delta", "message_stop"]
+        assert events[-2]["delta"]["stop_reason"] == "end_turn"
+
+
+def test_a_refused_chat_completion_ends_with_the_reason_too() -> None:
+    flow = flow_for("https://api.openai.com/v1/chat/completions", **{"content-type": "text/event-stream"})
+    AIFilter(Owner()).responseheaders(flow)
+    chunk = {"id": "c", "choices": [{"index": 0, "delta": {"content": "restricted content"}, "finish_reason": "stop"}]}
+    sent = drive(flow, b"data: " + json.dumps(chunk).encode() + b"\n\n", b"data: [DONE]\n\n").decode()
+    last = json.loads(sent.splitlines()[0][6:])["choices"][0]
+    assert last["finish_reason"] == "stop" and "content level" in last["delta"]["content"]
+    assert sent.rstrip().endswith("data: [DONE]") and "restricted content" not in sent
+
+
+def test_a_refused_call_is_logged_once_and_the_answer_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    noted: list[dict] = []
+    monkeypatch.setattr(ai_proxy.activity, "record", lambda writer, kind, uid, **fields: noted.append(fields))
+    call = {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "echo damn"}}
+    flow = anthropic_json(AIFilter(Owner()), [call, call | {"id": "u"}])
+    assert flow.response.status_code == 200 and "damn" not in flow.response.text
+    assert [n["why"] for n in noted] == ["ai-call:language"]
+    assert noted[0]["detail"] == "a word on the language list (as written) in command, near character 6"
+
+
+def test_the_coding_setting_reaches_apis_but_not_chat_pages() -> None:
+    owner = Owner()
+    owner.policy.filter_ai_tools_for = lambda uid: False
+    addon = AIFilter(owner)
+    for url, checked in (("https://api.anthropic.com/v1/messages", False),
+                         ("https://chatgpt.com/backend-api/codex/responses", False),
+                         ("https://chatgpt.com/backend-api/f/conversation", True),
+                         ("https://claude.ai/api/organizations/o/chat_conversations/c", True),
+                         ("https://chat.example.org/api/answer", True)):
+        assert addon._filters(1000, flow_for(url)).check_calls is checked, url
 
 
 def test_ai_opt_out_is_per_account_and_leaves_headers_alone():

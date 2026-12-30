@@ -284,6 +284,7 @@ class PolicyCache:
         self._media: dict[int, str] = {}
         self._cover: dict[int, str] = {}
         self._ai_off: set[int] = set()
+        self._ai_tools_off: set[int] = set()
         self._language: dict[int, str] = {}
         self._youtube: dict[int, dict] = {}
         self._calm: dict[int, dict] = {}
@@ -378,6 +379,9 @@ class PolicyCache:
     def filter_ai_for(self, uid: int | None) -> bool:
         return not self._is_known(uid) or uid not in self._ai_off
 
+    def filter_ai_tools_for(self, uid: int | None) -> bool:
+        return not self._is_known(uid) or uid not in self._ai_tools_off
+
     def language_filter_for(self, uid: int | None) -> str:
         if not self._is_known(uid):
             return self._fallback["language_filter"]
@@ -424,6 +428,7 @@ class PolicyCache:
         media: dict[int, str] = {}
         cover: dict[int, str] = {}
         ai_off: set[int] = set()
+        ai_tools_off: set[int] = set()
         language: dict[int, str] = {}
         youtube: dict[int, dict] = {}
         calm: dict[int, dict] = {}
@@ -453,6 +458,8 @@ class PolicyCache:
                 cover[uid] = entry.get("cover_style", "frost")
                 if entry.get("filter_ai") is False:
                     ai_off.add(uid)
+                if entry.get("filter_ai_tools") is False:
+                    ai_tools_off.add(uid)
                 language[uid] = entry.get("language_filter", "off")
                 youtube[uid] = dict(entry.get("youtube", {}))
                 calm[uid] = dict(entry.get("calm", {}))
@@ -476,6 +483,7 @@ class PolicyCache:
         self._media = media
         self._cover = cover
         self._ai_off = ai_off
+        self._ai_tools_off = ai_tools_off
         self._language = language
         self._youtube = youtube
         self._calm = calm
@@ -1973,6 +1981,8 @@ class KosherFilter:
         uid = flow.metadata.get("kosher_uid")
         if uid is None or flow.metadata.get("kosher_name_only"):
             return
+        if "kosher_ai_body" in flow.metadata:
+            return  # an AI answer held for AIFilter.response, which runs next
         if flow.response is not None and (_is_image(flow) or _is_video(flow)):
             flow.metadata["kosher_media"] = True
         if getattr(flow.response, "stream", False):

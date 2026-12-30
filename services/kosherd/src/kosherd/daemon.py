@@ -1322,6 +1322,14 @@ class Daemon:
         self._save_and_apply()
         return None
 
+    def impl_SetFilterAITools(self, uid: int, enabled: bool, _guardian_pw: str):
+        user = self.policy.user(uid)  # never the guest: it is for an account that writes code
+        if user is None:
+            raise PolicyError(f"uid {uid} is not managed")
+        user.filter_ai_tools = enabled
+        self._save_and_apply()
+        return None
+
     def impl_SetLanguageFilter(self, uid: int, setting: str, _guardian_pw: str):
         from .language import MODES as LANGUAGE_MODES
 

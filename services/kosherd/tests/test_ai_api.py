@@ -10,7 +10,7 @@ import json
 import pytest
 from kosherd.ai_api import ApiEvents, ApiStream
 from kosherd.ai_images import ImageFilter
-from kosherd.ai_json import ContentFilter
+from kosherd.ai_json import REFUSED_CALL, ContentFilter
 from kosherd.ai_socket import SocketFilter
 from kosherd.ai_sse import Decoder
 from kosherd.ai_text import OutputBlocked, TextFilter, TextPolicy
@@ -76,9 +76,77 @@ def test_claude_tool_arguments_are_held_and_checked_as_complete_json() -> None:
     wire = sse({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "t", "name": "Write", "input": {}}})
     wire += sse({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": '{"content":"da'}})
     wire += sse({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": 'mn"}'}})
+    # Then not even its name is sent, only a sign of life.
     held = [json.loads(e.data) for e in Decoder().feed(stream.feed(wire))]
-    assert all(e["delta"]["partial_json"] == "" for e in held if e["type"] == "content_block_delta")
-    # When the block ends, then unsafe source is refused before any source escapes.
+    assert {e["type"] for e in held} == {"ping"}
+    # When the block ends, then a call that cannot run stands in for it.
+    events = [json.loads(e.data) for e in Decoder().feed(stream.feed(sse({"type": "content_block_stop", "index": 1})))]
+    start, delta, stop = events
+    assert start["content_block"] == {"type": "tool_use", "id": "t", "name": REFUSED_CALL + "_content", "input": {}}
+    notice = json.loads(delta["delta"]["partial_json"])["refused"]
+    assert "content, near character 1" in notice and "damn" not in json.dumps(events)
+    assert stop == {"type": "content_block_stop", "index": 1}
+
+
+def test_an_answer_goes_on_around_a_refused_call() -> None:
+    # Given text, a call that is refused, one that is not, and the end of the message.
+    def call(index: int, command: str) -> bytes:
+        return (sse({"type": "content_block_start", "index": index, "content_block":
+                     {"type": "tool_use", "id": f"t{index}", "name": "Bash", "input": {}}})
+                + sse({"type": "content_block_delta", "index": index, "delta":
+                       {"type": "input_json_delta", "partial_json": json.dumps({"command": command})}})
+                + sse({"type": "content_block_stop", "index": index}))
+    noted: list[OutputBlocked] = []
+    checks = filters()
+    checks = ContentFilter(checks.text, checks.images, note=noted.append)
+    wire = anthropic_wire(["Running it."])
+    end = wire.index(b"event: message_delta")
+    events = run(ApiStream(checks), wire[:end] + call(1, "echo damn") + call(2, "echo hi") + wire[end:])
+    names = [e["content_block"]["name"] for e in events
+             if e["type"] == "content_block_start" and e["content_block"]["type"] == "tool_use"]
+    assert names == [REFUSED_CALL + "_command", "Bash"]
+    assert '{"command": "echo hi"}' in [e["delta"].get("partial_json") for e in events if "delta" in e]
+    assert events[-1]["type"] == "message_stop"
+    assert [e.describe() for e in noted] == ["a word on the language list (as written) in command, near character 6"]
+
+
+def test_every_reason_a_call_is_refused_leaves_the_answer_standing() -> None:
+    clean = filters().clean
+    for value, reason in (("echo damn", "language list"), ("restricted content", "content level"),
+                          ("data:image/png;base64,AAAA", "picture")):
+        call = {"type": "tool_use", "id": "t", "name": "Write", "input": {"path": "a", "edits": [{"new": value}]}}
+        out = clean([{"type": "text", "text": "Fine."}, call])
+        assert out[0]["text"] == "Fine." and out[1]["name"] == REFUSED_CALL + "_edits"
+        assert reason in out[1]["input"]["refused"] and value not in json.dumps(out)
+
+
+def test_an_argument_with_an_unusable_name_is_not_repeated() -> None:
+    for key in ("damn", "a b", "x" * 200):
+        out = filters().clean({"type": "tool_use", "id": "t", "name": "Write", "input": {key: "damn"}})
+        assert out["name"] == REFUSED_CALL and key not in out["input"]["refused"]
+
+
+def test_a_call_the_provider_already_ran_still_refuses_the_answer() -> None:
+    with pytest.raises(OutputBlocked):
+        filters().clean({"type": "server_tool_use", "id": "t", "name": "web_search", "input": {"query": "damn"}})
+
+
+def test_words_in_calls_pass_when_the_account_allows_it_but_pictures_and_replies_do_not() -> None:
+    base = filters()
+    allowing = ContentFilter(base.text, base.images, check_calls=False)
+    call = {"type": "tool_use", "id": "t", "name": "Write", "input": {"content": "damn restricted content"}}
+    assert allowing.clean(call) == call
+    picture = call | {"input": {"content": "data:image/png;base64,AAAA"}}
+    assert allowing.clean(picture)["name"] == REFUSED_CALL + "_content"
+    assert allowing.clean({"type": "text", "text": "damn"})["text"] == "darn"
+
+
+def test_a_call_that_cannot_be_read_refuses_the_whole_answer() -> None:
+    stream = ApiStream(filters())
+    stream.feed(sse({"type": "content_block_start", "index": 1, "content_block":
+                     {"type": "tool_use", "id": "t", "name": "Write", "input": {}}}))
+    stream.feed(sse({"type": "content_block_delta", "index": 1, "delta":
+                     {"type": "input_json_delta", "partial_json": '{"content":'}}))
     with pytest.raises(OutputBlocked):
         stream.feed(sse({"type": "content_block_stop", "index": 1}))
 
@@ -147,13 +215,34 @@ def test_codex_function_call_arguments_are_held_then_sent_whole() -> None:
 
 
 def test_codex_function_call_with_a_listed_word_is_refused_not_rewritten() -> None:
+    # Given a call as Codex receives it: announced, then its arguments, then the finished item.
     api = ApiEvents(filters())
-    with pytest.raises(OutputBlocked):
-        api.event({"type": "response.function_call_arguments.done", "item_id": "fc", "output_index": 1,
-                   "arguments": '{"cmd":"echo damn"}'})
-    with pytest.raises(OutputBlocked):
-        api.event({"type": "response.output_item.done", "output_index": 1,
-                   "item": {"type": "function_call", "name": "shell", "arguments": '{"cmd":"echo damn"}'}})
+    item = {"type": "function_call", "id": "fc", "call_id": "c", "name": "shell", "arguments": ""}
+    assert api.event({"type": "response.output_item.added", "output_index": 1, "item": item}) == []
+    base = {"item_id": "fc", "output_index": 1}
+    assert api.event(base | {"type": "response.function_call_arguments.delta", "delta": '{"cmd":"echo damn"}'}) == []
+    done = api.event(base | {"type": "response.function_call_arguments.done", "arguments": '{"cmd":"echo damn"}'})
+    full = item | {"arguments": '{"cmd":"echo damn"}'}
+    last = api.event({"type": "response.output_item.done", "output_index": 1, "item": full})
+    end = api.event({"type": "response.completed", "response": {"id": "r", "output": [full]}})
+    # Then every copy names the call that cannot run, and none holds the word.
+    name = REFUSED_CALL + "_cmd"
+    assert [e["type"].rsplit(".", 1)[-1] for e in done] == ["added", "delta", "done"]
+    assert done[0]["item"]["name"] == last[-1]["item"]["name"] == end[-1]["response"]["output"][0]["name"] == name
+    assert last[-1]["item"]["call_id"] == "c"
+    assert "refused" in json.loads(done[2]["arguments"]) and done[1]["delta"] == done[2]["arguments"]
+    assert "damn" not in json.dumps([done, last, end])
+
+
+def test_codex_custom_call_is_announced_once_its_input_is_known() -> None:
+    api = ApiEvents(filters())
+    item = {"type": "custom_tool_call", "id": "ct", "call_id": "c", "name": "apply_patch", "input": ""}
+    assert api.event({"type": "response.output_item.added", "output_index": 0, "item": item}) == []
+    out = api.event({"type": "response.output_item.done", "output_index": 0, "item": item | {"input": "+ a line"}})
+    assert [e["type"] for e in out] == ["response.output_item.added", "response.output_item.done"]
+    assert out[0]["item"]["name"] == out[1]["item"]["name"] == "apply_patch"
+    refused = filters().clean(item | {"input": "+ damn"})
+    assert refused["name"].startswith(REFUSED_CALL) and isinstance(refused["input"], str)
 
 
 def test_responses_over_sse_keeps_event_names() -> None:
@@ -193,7 +282,29 @@ def test_chat_completion_tool_calls_are_held_until_the_choice_finishes() -> None
     events = run(stream, wire)
     args = [e["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"]
             for e in events if isinstance(e, dict) and e["choices"][0]["delta"].get("tool_calls")]
-    assert args == ["", "", '{"cmd":"ls"}']
+    assert args == ['{"cmd":"ls"}']
+
+
+def test_chat_completion_refused_call_keeps_its_id_and_the_answer_ends_normally() -> None:
+    stream = ApiStream(filters())
+    first = chunk(0, tool_calls=[{"index": 0, "id": "c", "type": "function", "function": {"name": "run", "arguments": ""}}])
+    more = chunk(0, tool_calls=[{"index": 0, "function": {"arguments": '{"cmd":"damn"}'}}])
+    events = run(stream, sse(first) + sse(more) + sse(chunk(0, finish="tool_calls")) + sse("[DONE]"))
+    calls = [c for e in events if isinstance(e, dict) for c in e["choices"][0]["delta"].get("tool_calls", [])]
+    assert len(calls) == 1
+    assert (calls[0]["index"], calls[0]["id"], calls[0]["function"]["name"]) == (0, "c", REFUSED_CALL + "_cmd")
+    assert events[-2]["choices"][0]["finish_reason"] == "tool_calls" and events[-1] == "[DONE]"
+    assert "damn" not in json.dumps(events)
+
+
+def test_gemini_refused_call_is_replaced_on_its_part() -> None:
+    data = gemini("Good", "STOP")
+    data["candidates"][0]["content"]["parts"].append(
+        {"functionCall": {"name": "run", "args": {"cmd": "damn"}}, "thoughtSignature": "s"})
+    parts = run(ApiStream(filters()), sse(data))[0]["candidates"][0]["content"]["parts"]
+    call = next(p for p in parts if "functionCall" in p)
+    assert call["functionCall"]["name"] == REFUSED_CALL + "_cmd" and call["thoughtSignature"] == "s"
+    assert "damn" not in json.dumps(parts)
 
 
 def test_chat_completion_json_answer_is_checked_whole() -> None:
@@ -301,8 +412,8 @@ def test_tool_metadata_and_json_keys_are_not_prose():
     call = {"type": "function_call", "name": "sampleword", "arguments": '{"sampleword":"safe"}'}
     for clean in (neutral_filters().clean, ApiEvents(neutral_filters()).generic.clean):
         assert clean(call) == call
-        with pytest.raises(OutputBlocked):
-            clean(call | {"arguments": '{"key":"sampleword"}'})
+        refused = clean(call | {"arguments": '{"key":"sampleword"}'})
+        assert refused["name"] == REFUSED_CALL + "_key" and "sampleword" not in refused["arguments"]
 
 
 def test_signed_chat_reasoning_and_encrypted_details_do_not_hide_visible_text():

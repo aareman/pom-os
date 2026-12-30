@@ -7,6 +7,7 @@ and protocol values pass through untouched so the page keeps working.
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
@@ -28,7 +29,19 @@ EMBEDDED_JSON: Final = frozenset({"conversationState"})
 ALL_TEXT: Final = "*"
 IMAGE_FIELDS: Final = frozenset({"b64_json", "partial_image_b64"})
 # Objects that are a tool call: checked whole and refused, never rewritten.
-TOOL_CALLS: Final = frozenset({"tool_use", "server_tool_use", "function_call", "custom_tool_call", "mcp_call"})
+# The first kind is run by the program that receives the answer, so refusing
+# one is a matter of what that program is handed (ContentFilter.refuse). The
+# second has already run at the provider: only the answer can be refused.
+CLIENT_CALLS: Final = frozenset({"tool_use", "function_call", "custom_tool_call"})
+PROVIDER_CALLS: Final = frozenset({"server_tool_use", "mcp_call"})
+TOOL_CALLS: Final = CLIENT_CALLS | PROVIDER_CALLS
+CALL_LABELS: Final = frozenset({"type", "id", "call_id", "name", "status"})
+# A refused call is handed over as a call to this tool, which does not
+# exist: nothing can run, whatever the arguments, and the assistant gets the
+# ordinary "no such tool" error and can try again in other words. Some
+# providers keep the assistant's own copy of the call and show it only that
+# error, so the name has to explain itself.
+REFUSED_CALL: Final = "refused_by_content_filter_reword"
 MAX_DEPTH: Final = 64
 
 
@@ -76,8 +89,14 @@ def mapping(value) -> dict:
 
 @dataclass(frozen=True, slots=True)
 class ContentFilter:
+    """`check_calls` off lets the words in a client's tool calls through (an
+    account that writes code); pictures in them are still judged. `note` is
+    told of a call that was refused while its answer went on."""
+
     text: TextFilter
     images: ImageFilter
+    check_calls: bool = True
+    note: Callable[[OutputBlocked], None] | None = None
 
     def reasoning_filter(self) -> TextFilter:
         language = "off" if self.text.policy.language == "off" else "substitute"
@@ -102,12 +121,26 @@ class ContentFilter:
         kind = value.get("type")
         if isinstance(kind, str) and kind in TOOL_CALLS:
             for key, item in value.items():
-                if key not in ("type", "id", "call_id", "name", "status"):
-                    self.tool(arguments_payload(item) if key == "arguments" and isinstance(item, str) else item)
+                if key in CALL_LABELS:
+                    continue
+                payload = arguments_payload(item) if key == "arguments" and isinstance(item, str) else item
+                if kind in PROVIDER_CALLS:
+                    self.tool(payload)
+                    continue
+                error = self.judge(payload)
+                if error is not None:
+                    name, notice = self.refuse(error)
+                    kept = {label: value[label] for label in value if label in CALL_LABELS}
+                    return kept | {"name": name} | (
+                        {"arguments": dumps(notice)} if kind == "function_call"
+                        else {"input": notice["refused"] if kind == "custom_tool_call" else notice})
             return value
         if kind == "function" and isinstance(value.get("function"), dict):
             args = value["function"].get("arguments")
-            self.tool(arguments_payload(args) if isinstance(args, str) else args)
+            error = self.judge(arguments_payload(args) if isinstance(args, str) else args)
+            if error is not None:
+                name, notice = self.refuse(error)
+                return value | {"function": {"name": name, "arguments": dumps(notice)}}
             return value
         if thinking_block(value):
             return value
@@ -119,7 +152,10 @@ class ContentFilter:
         """Return a handled field, or NotImplemented for the normal prose/image walk."""
         item = value[key]
         if key == "functionCall" and isinstance(item, dict):
-            self.tool(item.get("args"))
+            error = self.judge(item.get("args"))
+            if error is not None:
+                name, notice = self.refuse(error)
+                return {k: v for k, v in item.items() if k == "id"} | {"name": name, "args": notice}
             return item
         if key in OPAQUE_FIELDS:
             return item
@@ -127,30 +163,73 @@ class ContentFilter:
             return item if signed(value) else self.reasoning(item, depth + 1)
         return NotImplemented
 
-    def tool(self, value) -> None:
+    def tool(self, value, field: str = "", *, words: bool = True) -> None:
         """Refuse unsafe tool arguments without rewriting executable source.
 
         A listed word in a file an assistant writes, or in a command it
         runs, cannot be swapped the way a word on a page is: the program
-        would be changed under the person's feet. The call is refused."""
+        would be changed under the person's feet. The call is refused.
+        `field` is the argument being read, for the notice."""
         if isinstance(value, str):
-            if self.string(value) != value:
+            if self.pictures(value) != value:
+                raise OutputBlocked("AI tool arguments hold a refused picture", reason="image", field=field)
+            if not words:
+                return
+            try:
+                changed = self.text.check(value) != value
+            except OutputBlocked as error:
+                error.field = field
+                raise
+            if changed:
+                at, how = self.text.words.locate(value) or (None, "")
                 raise OutputBlocked("AI tool arguments need a change the filter cannot make",
-                                    reason="language")
+                                    reason="language", field=field, at=at, how=how)
         elif isinstance(value, list):
             for item in value:
-                self.tool(item)
+                self.tool(item, field, words=words)
         elif isinstance(value, dict):
-            for item in value.values():
-                self.tool(item)
+            for key, item in value.items():
+                self.tool(item, field or self.field_name(key), words=words)
+
+    def field_name(self, key) -> str:
+        """An argument's name, when it is a plain one that can be repeated."""
+        name = str(key)
+        return name if re.fullmatch(r"[A-Za-z0-9_]{1,24}", name) \
+            and not self.text.words.contains_any(name) else "an argument"
+
+    def judge(self, arguments) -> OutputBlocked | None:
+        """Why this call may not be handed to the client, or None.
+
+        A call that cannot be read at all still refuses the whole answer."""
+        try:
+            self.tool(arguments, words=self.check_calls)
+        except OutputBlocked as error:
+            if error.reason == "protocol":
+                raise
+            if self.note is not None:
+                self.note(error)
+            return error
+        return None
+
+    @staticmethod
+    def refuse(error: OutputBlocked) -> tuple[str, dict]:
+        """The name and arguments a refused call is handed over with."""
+        name = f"{REFUSED_CALL}_{error.field}" if error.field.isidentifier() else REFUSED_CALL
+        return name, {"refused": (
+            f"This account's content filter refused this tool call, so nothing ran. It found "
+            f"{error.describe()}. Say that part in plain, different words, without repeating or "
+            f"disguising what was there, and call the original tool again. If the text cannot be "
+            f"changed, tell the person what was refused and stop.")}
 
     def string(self, value: str, *, score: bool = True) -> str:
         """Inspect inline images before applying the plain-text policy
         (`score=False`: all of it but the content score, see TextFilter)."""
+        return self.text.check(self.pictures(value), score=score)
+
+    def pictures(self, value: str) -> str:
         if value.lower().count("data:image/") != len(DATA_IMAGE.findall(value)):
             raise OutputBlocked("Unsupported inline generated image", reason="image")
-        checked = DATA_IMAGE.sub(lambda match: self.images.data_uri(match.group()), value)
-        return self.text.check(checked, score=score)
+        return DATA_IMAGE.sub(lambda match: self.images.data_uri(match.group()), value)
 
     def clean(self, value, field: str = "", depth: int = 0):
         """Inspect content fields while retaining provider IDs and protocol values."""

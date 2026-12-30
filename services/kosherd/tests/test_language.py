@@ -1,6 +1,7 @@
 """Cleaning up language without corrupting the page."""
 
 import json
+import time
 
 from kosherd.language import Wordlist, load, word_pattern
 from repo_paths import REPO_ROOT
@@ -68,6 +69,61 @@ def test_wildcards_stand_for_a_letter_not_nothing():
     assert Wordlist({"shit": "junk"}).clean("sh1t")[0] == "junk"
     assert Wordlist({"damn": "darn"}).clean("d*mn")[0] == "darn"
     assert "[" in word_pattern("fuck")  # each letter is a character class
+
+
+def test_markup_is_not_a_hidden_letter():
+    # A comment's #, a bullet and emphasis are not letters. Each of these
+    # once read as a listed word and refused an assistant's whole reply.
+    words = Wordlist({"stow": "x", "brown": "x", "acorn": "x", "seed": "x"})
+    for text in ("# tow the line", "x = 1\n# own copy", "#\n# rows\n#\n# own",
+                 "**ow** it hurts", "- **Ed** wrote it", "see **the seat we**",
+                 "* ow *", "## corn", "/* ed */", "*e.d.*", "**to stop se**"):
+        assert words.clean(text) == (text, 0), text
+        assert not words.contains_any(text), text
+
+
+def test_a_disguise_inside_markup_is_still_caught():
+    for text in ("**fuck**", "*fuck*", "# fuck", "**f*ck**", "*f*ck*", "# f**k",
+                 "* f#ck", "*uck", "#uck", "fuc*", "fu**", "f.*.c.k", "f-*-c-k",
+                 "***uck**", "**#uck**", "**uck*", "##uck", "*f.*.c.k*",
+                 "$h*t", "**oh f*ck** no", "/* sh*t */"):
+        assert wl().clean(text)[1] == 1, text
+        assert wl().contains_any(text), text
+
+
+def test_ordinary_pairs_of_words_are_not_a_spaced_out_one():
+    words = Wordlist({"puta": "x", "gook": "x", "fuck": "x"})
+    for text in ("no way to put a limit on it", "Put as much as you like", "go ok", "put\na lid on it"):
+        assert words.clean(text) == (text, 0), text
+    for text in ("p u t a", "pu ta", "p.u.t.a", "puta", "f uck", "fu ck", "f u c k"):
+        assert words.contains_any(text), text
+
+
+def test_a_programmers_note_marker_is_not_a_listed_word():
+    words = Wordlist({"xxx": "explicit"})
+    for text in ("# XXX fix this", "    # XXX: later", "// XXX", "/* XXX why */", "x = 1  # XXX"):
+        assert words.clean(text) == (text, 0), text
+    for text in ("xxx videos", "XXX videos", "# xxx videos", "#XXX", "see XXX", "https://XXX"[8:]):
+        assert words.contains_any(text), text
+
+
+def test_where_a_word_is_can_be_told_without_the_word():
+    words = Wordlist({"damn": "darn"})
+    assert words.locate("a fine day") is None
+    assert words.locate("oh damn it, d*mn") == (3, "as written")
+    assert words.locate("oh d*mn") == (3, "in a disguised form")
+    assert words.locate("oh d a m n") == (3, "split by a space")
+
+
+def test_markup_around_a_replaced_word_survives():
+    assert wl().clean("# a **damn** *f*ck* shame #1")[0] == "# a **darn** *freak* shame #1"
+
+
+def test_many_unclosed_markers_do_not_stall():
+    began = time.perf_counter()
+    for text in ("*a " * 20_000, "**a " * 20_000, "*" * 60_000, "# " * 30_000):
+        wl().clean(text)
+    assert time.perf_counter() - began < 5
 
 
 def test_admin_list_beats_the_shipped_one(tmp_path):

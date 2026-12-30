@@ -489,6 +489,8 @@ def details(event: dict, what: str, why: str) -> list[tuple[str, str]]:
     out.append(("What it was", sentence))
     if why:
         out.append(("Why", why[:1].upper() + why[1:]))
+    if event.get("detail"):
+        out.append(("Found", event["detail"][:1].upper() + event["detail"][1:]))
     out.append(("Account", event.get("username", "?")))
     when = time.strftime("%A %-d %B, %H:%M", time.localtime(event["t"]))
     times = event.get("times", 1)

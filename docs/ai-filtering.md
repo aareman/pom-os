@@ -64,19 +64,50 @@ notification stream on some unrelated site keeps working.
   when a coding tool such as OpenCode reads the filter's own tests.
 - An answer that reads as the account's content level is not shown. On
   ChatGPT the page gets a short notice in its place: *This answer was not
-  shown. It did not pass the filter set for this account.* Elsewhere the
-  stream ends with an error the site or tool shows in its own words. The
-  activity log records it either way.
+  shown. It did not pass the filter set for this account.* A program that
+  streams from an API (Claude Code, OpenCode) gets what had already passed,
+  then a note in the answer itself saying what was found and roughly where,
+  without repeating it. The note stays in the conversation, so the
+  assistant can change course when the person carries on. Elsewhere,
+  including Codex, the stream ends with an error that gives the reason.
+  The activity log records it either way.
 - A picture carried inside an answer follows the account's picture level:
   hidden when the level is "all", otherwise judged by the same detector as a
   picture on a page.
 - When an assistant calls a tool (writes a file, runs a command), the
-  arguments are held until they are complete and checked whole. They are
-  never rewritten, because a changed word in a program is a changed program;
-  a call that would need a change is refused instead, and the tool sees an
-  error.
+  call is held until it is complete and checked whole. It is never
+  rewritten, because a changed word in a program is a changed program. A
+  call that would need a change is refused instead, and only that call: the
+  rest of the answer goes on. In its place the tool receives a call to a
+  tool that does not exist, so nothing can run, with a note saying which
+  argument was refused and roughly where, but not the word. The assistant
+  sees an ordinary error and can try again in other words.
+- A call the AI company has already run itself, such as its own web search,
+  cannot be taken back. One of those that fails still refuses the answer.
 - Everything else goes through untouched: scripts, sign-in, anti-bot
   handshakes, uploads, settings. A refusal never forwards what it refused.
+
+## When it gets in the way of writing code
+
+Source code can hold a listed word for good reasons: a word list, a test, a
+library's own spelling. **Admin → Family → account → Check what AI coding
+tools write** turns off the check on the words in tool calls for one
+account. Guardian approval applies as usual. From a terminal, use
+`kosherctl ai-tools UID off`.
+
+It is on by default, and turning it off changes only this:
+
+- It applies to programs that call an AI company's API, such as Claude Code
+  and Codex. On a chat page, what a tool call holds is shown to the person,
+  so it is always checked there.
+- Replies are still filtered, and so are pictures inside a tool call.
+- An assistant can then write a listed word into a file, and the person can
+  open that file. Leave it on for anyone who should not have that.
+
+The activity log says what each refusal was: whether it was an answer or a
+tool call, which argument, the position, and whether the word was written
+out, disguised or split by a space. It never holds the word. Read it in
+Admin or with `kosherctl activity`.
 
 ## Limits
 

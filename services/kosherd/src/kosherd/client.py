@@ -217,6 +217,9 @@ class DaemonClient:
     def set_filter_ai(self, uid: int, enabled: bool, guardian_password: str = "") -> None:
         self._call("Profiles", "SetFilterAI", "(ibs)", uid, enabled, guardian_password)
 
+    def set_filter_ai_tools(self, uid: int, enabled: bool, guardian_password: str = "") -> None:
+        self._call("Profiles", "SetFilterAITools", "(ibs)", uid, enabled, guardian_password)
+
     def set_language_filter(self, uid: int, setting: str,
                             guardian_password: str = "") -> None:
         self._call("Profiles", "SetLanguageFilter", "(iss)", uid, setting,
