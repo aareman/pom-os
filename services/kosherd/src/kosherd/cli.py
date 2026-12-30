@@ -1283,13 +1283,15 @@ class _Console:
             return getpass.getpass(prompt)
         import termios
 
-        sys.stdout.write(prompt)
-        sys.stdout.flush()
         saved = termios.tcgetattr(fd)
         try:
             quiet = termios.tcgetattr(fd)
             quiet[3] &= ~termios.ECHO
             termios.tcsetattr(fd, termios.TCSADRAIN, quiet)
+            # Asked only once echo is off: what is typed the moment the
+            # prompt appears must not show either.
+            sys.stdout.write(prompt)
+            sys.stdout.flush()
             line = sys.stdin.readline()
         finally:
             termios.tcsetattr(fd, termios.TCSADRAIN, saved)

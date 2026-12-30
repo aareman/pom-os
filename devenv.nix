@@ -1,19 +1,11 @@
 { pkgs, config, ... }:
 
 let
-  # inline-snapshot arrives as a test dependency of the portal's HTTP stack,
-  # and its own test suite fails to build in this nixpkgs revision — which
-  # took the whole dev shell down with it. We never run that suite, so skip
-  # it rather than pinning the whole stack backwards.
-  python = pkgs.python312.override {
-    self = python;
-    packageOverrides = _self: super: {
-      inline-snapshot = super.inline-snapshot.overridePythonAttrs (_: {
-        doCheck = false;
-        doInstallCheck = false;
-      });
-    };
-  };
+  # The Python nixpkgs builds and caches packages for. An older one still
+  # works, but its packages are compiled wherever this shell is set up, and
+  # their own tests run: with 3.12 that was 46 packages on every runner of
+  # every VM test, and one flaky mkdocs test failed a merge train.
+  python = pkgs.python313;
   # The nudity model's library is not in nixpkgs. It is a pure-Python
   # wheel over onnxruntime, OpenCV and NumPy, all of which are; its
   # declared dependency is the PyPI name of OpenCV, which nixpkgs spells
