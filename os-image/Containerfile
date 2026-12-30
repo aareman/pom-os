@@ -129,8 +129,27 @@ FROM ghcr.io/aareman/kosher-base-fedora-bootc:44-20261228@sha256:39b7a29ef1219d7
 # beside the locked-down one is an escape hatch. Containers themselves
 # are not — see podman below.
 # dnf5 can't mix a @group with plain packages in one install, hence two calls.
-RUN dnf -y install --exclude=toolbox @workstation-product-environment && dnf clean all
-RUN dnf -y install dnsmasq nftables python3-gobject python3-jsonschema python3-pip \
+#
+# The other exclusions are packages the group brings that nothing on POM OS
+# uses. They are left out here rather than removed later: a layer that
+# deletes a file still ships it, so only leaving it out makes the download
+# smaller.
+#  - libvirt: came with Boxes, which is removed below, and left a virtual
+#    machine service starting at every boot. The QEMU tools that came with
+#    it and that our scripts do use are named in the next install.
+#  - abrt and gdb: Fedora's crash reporter, which files bugs with Fedora.
+#    systemd-coredump still records a crash with its stack trace.
+#  - boto3: Amazon S3 uploads for sos, the support-report tool.
+#  - ibus-typing-booster: word prediction, off unless someone adds it as an
+#    input source, with 160 MB of Unicode tables.
+RUN dnf -y install --exclude=toolbox \
+        --exclude='libvirt*' --exclude='abrt*' --exclude=gdb-headless \
+        --exclude=python3-boto3 --exclude=python3-botocore \
+        --exclude=ibus-typing-booster \
+        @workstation-product-environment && dnf clean all
+RUN dnf -y install --exclude='libvirt*' --exclude='abrt*' \
+        --exclude=python3-boto3 --exclude=python3-botocore \
+        dnsmasq nftables python3-gobject python3-jsonschema python3-pip \
         # Rootless containers (issue #34): podman, with `docker` as its own
         # shim (podman-docker) so the tools that look for one — the Dev
         # Containers extension, scripts — find it, and podman-compose for
@@ -150,6 +169,10 @@ RUN dnf -y install dnsmasq nftables python3-gobject python3-jsonschema python3-p
         # network or passt), filtered as the account, and a test machine of
         # POM OS gets its own with "Test POM OS in virtual machines".
         qemu-system-x86-core \
+        # What the scripts call beside the emulator: disk images, the test
+        # machine's screen and its TPM. systemd-container is machinectl.
+        qemu-img qemu-device-display-virtio-vga qemu-device-display-virtio-gpu \
+        swtpm swtpm-tools systemd-container \
         malcontent malcontent-tools flatpak accountsservice cage \
         # gpgv checks a developer's own signed build before the Store
         # unpacks it (kosherd/upstreamapps.py); dnf itself no longer needs it.
@@ -342,6 +365,9 @@ RUN case "$(uname -m)" in \
     && chmod 755 /usr/bin/devbox && rm -f /tmp/devbox.tar.gz \
     && test "$(/usr/bin/devbox version)" = "${DEVBOX_VERSION}"
 
+# pip keeps a copy of every wheel it downloads in root's home, which the
+# image then ships: 213 MB nobody reads.
+ENV PIP_NO_CACHE_DIR=1
 # mitmproxy is not packaged for Fedora 44, so install it from PyPI (with its
 # dependencies — unlike our own packages, which are --no-deps).
 RUN python3 -m pip install --prefix=/usr mitmproxy
@@ -882,6 +908,14 @@ RUN test -x /usr/sbin/systemd-cryptenroll \
     && test -x /usr/sbin/cryptsetup \
     && test -x /usr/sbin/growpart \
     && test -x /usr/sbin/resize2fs
+# What the image leaves out on purpose stays out, however a later install
+# pulls it in; and what goes with it by accident is noticed here.
+RUN for p in libvirt-libs libvirt-daemon-common abrt gdb-headless \
+        python3-botocore ibus-typing-booster; do \
+        ! rpm -q "$p" || exit 1; \
+    done \
+    && test ! -e /root/.cache/pip && test ! -e /var/roothome/.cache/pip \
+    && command -v qemu-img swtpm wl-copy machinectl
 RUN bootc container lint
 
 # --- The version, where bootc reads it ---------------------------------------
