@@ -49,11 +49,12 @@ async def _burst(checker, count):
 
 
 def test_a_burst_longer_than_the_deadline_is_judged_not_hidden(tmp_path):
-    # Eight pictures at 0.15 s each on one worker: 1.2 s of work, and a
-    # deadline of 0.4 s per picture. Counted from arrival, the later ones
-    # ran out in the queue.
-    checker = _checker(tmp_path, Slow(0.15), timeout=0.4, queue_wait=5)
-    verdicts = asyncio.run(_burst(checker, 8))
+    # Sixteen pictures at 0.15 s each on one worker: 2.4 s of work, and a
+    # deadline of 1.5 s per picture. Counted from arrival, the later ones
+    # ran out in the queue. The deadline is ten times one picture's work, so
+    # that a busy test machine stalling for a moment does not use it up.
+    checker = _checker(tmp_path, Slow(0.15), timeout=1.5, queue_wait=30)
+    verdicts = asyncio.run(_burst(checker, 16))
     assert all(v is not None and v.level == vision.CLEAN for v in verdicts)
 
 
