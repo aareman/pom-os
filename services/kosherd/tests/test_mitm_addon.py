@@ -737,7 +737,7 @@ def test_a_results_page_is_judged_even_when_pictures_are_not_filtered(addon):
         "<html><body>Lingerie sale: bras, panties, thongs, bralettes, "
         "corsets and intimate apparel. Sexy babydoll and negligee sets."
         "</body></html>")
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
     assert flow.response.status_code == 403
 
 
@@ -778,7 +778,7 @@ def test_a_shops_navigation_is_removed_rather_than_held_against_it(addon):
            "</ul><p>Results for socks: cotton crew socks, wool socks."
            "</p></body></html>")
     flow.response.content = nav.encode()
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
 
     assert getattr(flow.response, "status_code", 200) != 403
     served = flow.response.text
@@ -803,7 +803,7 @@ def test_a_page_too_large_to_rewrite_falls_back_to_a_looser_floor(addon):
             "<li>Swimwear</li></ul>" + filler
             + "x" * elementfilter.MAX_PAGE + "</body></html>")
     flow.response.content = huge.encode()
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
     assert getattr(flow.response, "status_code", 200) != 403
 
 
@@ -815,7 +815,7 @@ def test_a_page_on_a_site_with_no_rules_is_still_judged_strictly(addon):
     flow.response.content = (
         "<html><body>Bikini and swimsuit collection. Tankini, monokini and "
         "beachwear for summer. Swimsuit edition photos.</body></html>")
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
     assert flow.response.status_code == 403
 
 
@@ -1741,7 +1741,7 @@ def test_an_allow_rule_beats_the_content_scorer(addon):
             headers={"content-type": "text/html"},
             get_text=lambda strict=False: body))
     original = flow.response
-    filt._filter_page(flow, 1001)
+    asyncio.run(filt._filter_page(flow, 1001))
     # _block replaces the response object; the allow rule must prevent that.
     assert flow.response is original, \
         "an explicit allow rule must beat the content scorer"
@@ -1759,7 +1759,7 @@ def test_an_allow_rule_beats_the_content_scorer(addon):
     filt._remember_page = lambda url, level: None
     filt._block = lambda *a, **k: blocked.append(True)
     blocked = []
-    filt._filter_page(flow2, 1001)
+    asyncio.run(filt._filter_page(flow2, 1001))
     assert blocked, "without the rule the scorer must convict this page"
 
 

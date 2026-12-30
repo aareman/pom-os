@@ -51,6 +51,7 @@ try:
     from kosherd import search as search_mod
     from kosherd import siterules as siterules_mod
     from kosherd import suggest as suggest_mod
+    from kosherd import textscan as textscan_mod
     from kosherd import usage as usage_mod
     from kosherd import videocheck as videocheck_mod
     from kosherd import vision as vision_mod
@@ -78,6 +79,7 @@ except ImportError:  # pragma: no cover - only when interpreters differ
     from kosherd import search as search_mod
     from kosherd import siterules as siterules_mod
     from kosherd import suggest as suggest_mod
+    from kosherd import textscan as textscan_mod
     from kosherd import usage as usage_mod
     from kosherd import videocheck as videocheck_mod
     from kosherd import vision as vision_mod
@@ -1627,6 +1629,7 @@ class KosherFilter:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
+        self._text_scanner().start()
         self._flusher = loop.create_task(self._flush_usage())
         interval = _watchdog_interval()
         if interval:
@@ -1651,7 +1654,21 @@ class KosherFilter:
             await asyncio.sleep(usage_mod.FLUSH_SECONDS)
             self.usage.flush()
 
+    def _text_scanner(self) -> "textscan_mod.TextScanner":
+        """The worker processes that read pages' words, started on first
+        use from the lists this filter holds (textscan.py)."""
+        scanner = getattr(self, "_text_scanner_obj", None)
+        if scanner is None:
+            # getattr: a filter built without a word list (the tests' stubs)
+            # touches it only when the language filter is on, as before.
+            scanner = self._text_scanner_obj = textscan_mod.TextScanner(
+                getattr(self, "scorer", None), getattr(self, "wordlist", None))
+        return scanner
+
     def done(self) -> None:
+        scanner = getattr(self, "_text_scanner_obj", None)
+        if scanner is not None:
+            scanner.close()
         task = getattr(self, "_image_status_task", None)
         if task is not None:
             task.cancel()
@@ -2015,7 +2032,7 @@ class KosherFilter:
         elif self.siterules.is_suggestions(flow.request.pretty_url):
             self._filter_suggestions(flow, uid)
         else:
-            self._filter_page(flow, uid)
+            await self._filter_page(flow, uid)
         # The calmer sites run last, on whatever the content filters let
         # through: a page they blocked is theirs, not ours to soften.
         self._calm_filter(flow, uid)
@@ -2187,7 +2204,7 @@ class KosherFilter:
                 tolerance = floor
         return tolerance
 
-    def _filter_page(self, flow: http.HTTPFlow, uid: int) -> None:
+    async def _filter_page(self, flow: http.HTTPFlow, uid: int) -> None:
         """Judge a page by its words when no list has anything to say about it.
 
         Domain lists are the backbone of the filter, but they only know
@@ -2222,38 +2239,48 @@ class KosherFilter:
             body, nav_stripped = self._strip_shop_navigation(
                 flow, flow.request.pretty_host or "", body)
             stripped = stripped or nav_stripped
-        text = content_mod.visible_text(body[:MAX_SCORED_BYTES])
-
-        if language_filter != "off" and self.wordlist.contains_any(text):
-            if language_filter == "block":
-                self._block(flow, flow.request.pretty_url,
-                            " because of the language on it", why="language")
-                return
-            cleaned, count = language_mod.clean_html(body, self.wordlist)
-            if count:
-                flow.response.text = cleaned
-                flow.response.headers["x-kosheros"] = f"language-cleaned={count}"
-            # The page has been rewritten; score the cleaned copy below.
-            text = content_mod.visible_text(cleaned[:MAX_SCORED_BYTES])
-
-        if level == "none" and not immodest_blocked:
-            # Nothing to judge the page by; the language filter alone,
-            # and the page keeps it for what it adds later.
-            self._inject_page_script(flow, language_filter, judge=False)
-            return
-        # An explicit ALLOW rule is the administrator overriding the
+        # Whether the page will be scored at all, decided before its words
+        # are read, so the worker scores only what will be used.
+        # With nothing to judge the page by, the language filter alone
+        # runs, and the page keeps it for what it adds later. And an
+        # explicit ALLOW rule is the administrator overriding the
         # machine's judgement for this page; the content scorer must honour
         # it. It did not: rules were only consulted in the request hook, so
         # allowing a wrongly-blocked site changed nothing — the response
         # scorer blocked it again a moment later.
-        action, pattern = decide(self.policy.rules_for(uid),
-                                 flow.request.pretty_url)
-        if action != BLOCK and pattern is not None:
+        score = not (level == "none" and not immodest_blocked)
+        if score:
+            action, pattern = decide(self.policy.rules_for(uid),
+                                     flow.request.pretty_url)
+            score = action == BLOCK or pattern is None
+
+        # Read the words in a worker process: regular-expression work holds
+        # the interpreter lock, and here, on the filter's one event loop,
+        # a slow page stopped every page on the machine (textscan.py).
+        try:
+            scan = await self._text_scanner().scan_page(
+                body, language_filter, score, MAX_SCORED_BYTES)
+        except textscan_mod.ScanFailed:
+            # Not read is not judged clean: refused, in words that say so.
+            self._block(flow, flow.request.pretty_url,
+                        " because it could not be checked", why="unchecked")
+            return
+
+        if scan.language:
+            if language_filter == "block":
+                self._block(flow, flow.request.pretty_url,
+                            " because of the language on it", why="language")
+                return
+            if scan.cleaned is not None:
+                flow.response.text = scan.cleaned
+                flow.response.headers["x-kosheros"] = f"language-cleaned={scan.count}"
+
+        if not score:
             self._inject_page_script(flow, language_filter, judge=False)
             return
         tolerance = self._content_tolerance(
             uid, flow.request.pretty_host or "", stripped)
-        verdict = self.scorer.score(text)
+        verdict = scan.verdict
         self._remember_page(flow.request.pretty_url, verdict.level)
         if verdict.at_least(tolerance):
             log.info("blocked uid=%s %s (content: %s, %d points, %s)",

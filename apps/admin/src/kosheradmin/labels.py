@@ -307,6 +307,8 @@ def _why_text(why: str) -> str:
     if kind == "ai":
         return ("an AI answer with bad language" if rest == "language"
                 else "an AI answer that did not pass the filter")
+    if kind == "unchecked":
+        return "the page could not be checked"
     if kind == "shop":
         return rest or "a blocked department"
     if kind == "youtube":
