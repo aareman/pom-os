@@ -134,9 +134,11 @@ FROM ghcr.io/aareman/kosher-base-fedora-bootc:44-20261228@sha256:39b7a29ef1219d7
 # uses. They are left out here rather than removed later: a layer that
 # deletes a file still ships it, so only leaving it out makes the download
 # smaller.
-#  - libvirt: came with Boxes, which is removed below, and left a virtual
-#    machine service starting at every boot. The QEMU tools that came with
-#    it and that our scripts do use are named in the next install.
+#  - Boxes, GNOME Software, PackageKit, the tour, the first-run setup and
+#    the classic session: POM OS has its own or wants none.
+#  - libvirt: came with Boxes, and stayed when Boxes was removed, with a
+#    virtual machine service starting at every boot. The QEMU tools that
+#    came with it and that our scripts do use are named in the next install.
 #  - abrt and gdb: Fedora's crash reporter, which files bugs with Fedora.
 #    systemd-coredump still records a crash with its stack trace.
 #  - boto3: Amazon S3 uploads for sos, the support-report tool.
@@ -145,7 +147,10 @@ FROM ghcr.io/aareman/kosher-base-fedora-bootc:44-20261228@sha256:39b7a29ef1219d7
 RUN dnf -y install --exclude=toolbox \
         --exclude='libvirt*' --exclude='abrt*' --exclude=gdb-headless \
         --exclude=python3-boto3 --exclude=python3-botocore \
-        --exclude=ibus-typing-booster \
+        --exclude=ibus-typing-booster --exclude=gnome-boxes \
+        --exclude=gnome-software --exclude=PackageKit \
+        --exclude=PackageKit-command-not-found --exclude=gnome-tour \
+        --exclude=gnome-initial-setup --exclude=gnome-classic-session \
         @workstation-product-environment && dnf clean all
 RUN dnf -y install --exclude='libvirt*' --exclude='abrt*' \
         --exclude=python3-boto3 --exclude=python3-botocore \
@@ -228,9 +233,9 @@ RUN dnf -y install --exclude='libvirt*' --exclude='abrt*' \
 # and a developer opening Console saw it before the first prompt.
 # gnome-tour is what the Shell's "Welcome to GNOME" dialog offers; the
 # dialog is off (see dconf) and POM OS has its own welcome.
-# QEMU came in with the Workstation group as a dependency of Boxes, so
-# removing Boxes took it too (the install above found it there and left it
-# marked a dependency). Marked wanted first, and checked after.
+# Most of these are excluded from the install above; the loop catches one
+# that a later package set brings back. QEMU is marked wanted so that no
+# removal takes it along, and checked after.
 RUN dnf -y mark user qemu-system-x86-core && \
     for p in sudo toolbox gnome-boxes gnome-software PackageKit \
         PackageKit-command-not-found gnome-initial-setup gnome-classic-session \
