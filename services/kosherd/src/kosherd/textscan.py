@@ -22,7 +22,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import multiprocessing
 import os
+import threading
+from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass
 
 from . import content as content_mod
@@ -119,6 +122,68 @@ def _has_listed_word_in_worker(text):
 
 # ---- the pool ----------------------------------------------------------------
 
+class _Pool:
+    """One set of worker processes, started from a thread of its own.
+
+    Starting a worker writes it the lists, a few hundred kilobytes through
+    a pipe, and that waits until the new process has loaded this program
+    and begins to read: 0.7 s on a fast desktop and about 2 s on a slow
+    one. On the filter's event loop that stopped every page, at the start
+    and again each time a stuck worker was replaced.
+    """
+
+    def __init__(self, scorer, wordlist, workers: int):
+        # The executor, once every worker has been started and one answers.
+        # Not before: a submit waits for any other submit still starting one.
+        self.ready: Future = Future()
+        self._executor: ProcessPoolExecutor | None = None
+        self._killed = False
+        self._lock = threading.Lock()
+        threading.Thread(target=self._start, args=(scorer, wordlist, workers),
+                         name="page-readers", daemon=True).start()
+
+    def _start(self, scorer, wordlist, workers: int) -> None:
+        try:
+            # spawn, not fork: the filter has threads of its own (the
+            # picture detector's), and a forked child of a threaded
+            # process can inherit a lock some other thread was holding.
+            executor = ProcessPoolExecutor(
+                max_workers=workers,
+                mp_context=multiprocessing.get_context("spawn"),
+                initializer=_init, initargs=(scorer, wordlist))
+            # Each waiting call starts one worker, up to the limit.
+            first = [executor.submit(_ping) for _ in range(workers)][0]
+            with self._lock:
+                self._executor = executor
+                killed = self._killed
+            if killed:
+                self._stop(executor)
+            first.result()
+            self.ready.set_result(executor)
+        except BaseException as error:  # noqa: BLE001 - whoever waits is told
+            self.ready.set_exception(ScanFailed(f"the page readers did not start: {error!r}"))
+
+    def kill(self) -> None:
+        """Stop the workers, now or as soon as they have been started."""
+        with self._lock:
+            self._killed = True
+            executor = self._executor
+        if executor is not None:
+            self._stop(executor)
+
+    @staticmethod
+    def _stop(executor: ProcessPoolExecutor) -> None:
+        for process in list((getattr(executor, "_processes", None) or {}).values()):
+            try:
+                process.kill()
+            except Exception:  # noqa: BLE001 - already gone
+                pass
+        # Not cancel_futures: a cancelled scan raises CancelledError, which is
+        # no Exception, so _run would neither retry nor refuse the page. Left
+        # alone, the scans still waiting fail as a broken pool and are retried.
+        executor.shutdown(wait=False)
+
+
 class TextScanner:
     """Runs the reading above in worker processes, with a deadline.
 
@@ -132,50 +197,24 @@ class TextScanner:
         self.workers = workers
         self.timeout = timeout
         self.inline = os.environ.get(INLINE_ENV) == "1" if inline is None else inline
-        self._pool = None
-        self._started = None
+        self._pool: _Pool | None = None
 
-    def _ensure_pool(self):
+    def _ensure_pool(self) -> _Pool:
         if self._pool is None:
-            import multiprocessing
-            from concurrent.futures import ProcessPoolExecutor
-
-            # spawn, not fork: the filter has threads of its own (the
-            # picture detector's), and a forked child of a threaded
-            # process can inherit a lock some other thread was holding.
-            self._pool = ProcessPoolExecutor(
-                max_workers=self.workers,
-                mp_context=multiprocessing.get_context("spawn"),
-                initializer=_init, initargs=(self.scorer, self.wordlist))
-            # Each waiting call starts one worker, up to the limit.
-            self._started = [self._pool.submit(_ping) for _ in range(self.workers)][0]
+            self._pool = _Pool(self.scorer, self.wordlist, self.workers)
         return self._pool
 
     def _discard_pool(self) -> None:
         """Kill the workers (one of them is stuck) and forget the pool;
         the next scan starts a fresh one."""
         pool, self._pool = self._pool, None
-        if pool is None:
-            return
-        for process in list(getattr(pool, "_processes", {}).values()):
-            try:
-                process.kill()
-            except Exception:  # noqa: BLE001 - already gone
-                pass
-        # Not cancel_futures: a cancelled scan raises CancelledError, which is
-        # no Exception, so _run would neither retry nor refuse the page. Left
-        # alone, the scans still waiting fail as a broken pool and are retried.
-        pool.shutdown(wait=False)
+        if pool is not None:
+            pool.kill()
 
     def start(self) -> None:
         """Start the workers now, so the first page does not wait for them."""
-        if self.inline:
-            return
-        try:
+        if not self.inline:
             self._ensure_pool()
-        except Exception:  # noqa: BLE001 - the first page tries again
-            log.exception("could not start the page readers")
-            self._discard_pool()
 
     async def _run(self, fn, inline_fn, *args):
         """The answer from a worker, or ScanFailed: never an exception the
@@ -190,10 +229,10 @@ class TextScanner:
                 # Starting takes seconds and is not the page's fault, so
                 # it has a deadline of its own. shield: one page giving up
                 # must not cancel the start the others wait for.
-                await asyncio.wait_for(
-                    asyncio.shield(asyncio.wrap_future(self._started)), START_TIMEOUT_S)
+                executor = await asyncio.wait_for(
+                    asyncio.shield(asyncio.wrap_future(pool.ready)), START_TIMEOUT_S)
                 return await asyncio.wait_for(
-                    asyncio.wrap_future(pool.submit(fn, *args)), self.timeout)
+                    asyncio.wrap_future(executor.submit(fn, *args)), self.timeout)
             except asyncio.TimeoutError:
                 log.warning("a page could not be read in time; the page readers "
                             "were replaced and the page refused")

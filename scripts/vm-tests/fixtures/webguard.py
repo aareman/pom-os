@@ -99,8 +99,8 @@ def certificate(directory):
     return cert.public_bytes(serialization.Encoding.DER)
 
 
-def http_probe(port, host, path="/", headers=None, method="GET"):
-    conn = http.client.HTTPConnection(LISTENER, port, timeout=5)
+def http_probe(port, host, path="/", headers=None, method="GET", timeout=5):
+    conn = http.client.HTTPConnection(LISTENER, port, timeout=timeout)
     try:
         conn.request(method, path, headers={"Host": host, **(headers or {})})
         response = conn.getresponse()
@@ -243,6 +243,10 @@ addons = [f]
                         time.sleep(.1)
                 else:
                     raise RuntimeError("proxy did not listen")
+                # The first page waits for the page readers to start
+                # (textscan.py): some seconds on a slow machine, once. The
+                # requests after it keep the short deadline.
+                assert http_probe(filtered, "ordinary.example", timeout=45)[0] == 200
                 assert http_probe(filtered, "ordinary.example")[0] == 200
                 for host in ("ordinary.example", "bypass.example"):
                     for path, headers in (("/dns-query?dns=AAAB", {}),

@@ -80,6 +80,52 @@ def test_the_loop_keeps_running_while_a_page_is_read():
     assert gaps and max(gaps) < 0.5
 
 
+def test_starting_the_workers_does_not_hold_the_loop(monkeypatch):
+    # Starting one waits for the new process to read the lists, which on
+    # the loop stopped every page: made slow here, whatever the machine.
+    class SlowExecutor(textscan.ProcessPoolExecutor):
+        def submit(self, fn, *args):
+            if fn is textscan._ping:
+                time.sleep(0.6)
+            return super().submit(fn, *args)
+
+    monkeypatch.setattr(textscan, "ProcessPoolExecutor", SlowExecutor)
+    scanner = _scanner()
+    gaps = []
+
+    async def main():
+        async def ticker():
+            last = time.perf_counter()
+            while True:
+                await asyncio.sleep(0.01)
+                now = time.perf_counter()
+                gaps.append(now - last)
+                last = now
+
+        tick = asyncio.create_task(ticker())
+        await asyncio.sleep(0.05)
+        scanner.start()
+        scan = await scanner.scan_page(PAGE, "off", True, 200_000)
+        tick.cancel()
+        return scan
+
+    try:
+        assert asyncio.run(main()).verdict is not None
+    finally:
+        scanner.close()
+    assert max(gaps) < 0.5
+
+
+def test_closing_while_the_workers_start_leaves_none_behind():
+    scanner = _scanner()
+    scanner.start()
+    pool = scanner._pool
+    scanner.close()
+    with pytest.raises(textscan.ScanFailed):
+        pool.ready.result(timeout=30)
+    assert not any(p.is_alive() for p in (pool._executor._processes or {}).values())
+
+
 def _sleep_forever(*_args):
     time.sleep(60)
 
