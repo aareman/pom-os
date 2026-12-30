@@ -141,19 +141,16 @@ FROM ghcr.io/aareman/kosher-base-fedora-bootc:44-20261228@sha256:39b7a29ef1219d7
 #    came with it and that our scripts do use are named in the next install.
 #  - abrt and gdb: Fedora's crash reporter, which files bugs with Fedora.
 #    systemd-coredump still records a crash with its stack trace.
-#  - boto3: Amazon S3 uploads for sos, the support-report tool.
 #  - ibus-typing-booster: word prediction, off unless someone adds it as an
 #    input source, with 160 MB of Unicode tables.
 RUN dnf -y install --exclude=toolbox \
         --exclude='libvirt*' --exclude='abrt*' --exclude=gdb-headless \
-        --exclude=python3-boto3 --exclude=python3-botocore \
         --exclude=ibus-typing-booster --exclude=gnome-boxes \
         --exclude=gnome-software --exclude=PackageKit \
         --exclude=PackageKit-command-not-found --exclude=gnome-tour \
         --exclude=gnome-initial-setup --exclude=gnome-classic-session \
         @workstation-product-environment && dnf clean all
 RUN dnf -y install --exclude='libvirt*' --exclude='abrt*' \
-        --exclude=python3-boto3 --exclude=python3-botocore \
         dnsmasq nftables python3-gobject python3-jsonschema python3-pip \
         # Rootless containers (issue #34): podman, with `docker` as its own
         # shim (podman-docker) so the tools that look for one — the Dev
@@ -916,7 +913,7 @@ RUN test -x /usr/sbin/systemd-cryptenroll \
 # What the image leaves out on purpose stays out, however a later install
 # pulls it in; and what goes with it by accident is noticed here.
 RUN for p in libvirt-libs libvirt-daemon-common abrt gdb-headless \
-        python3-botocore ibus-typing-booster; do \
+        ibus-typing-booster gnome-boxes; do \
         ! rpm -q "$p" || exit 1; \
     done \
     && test ! -e /root/.cache/pip && test ! -e /var/roothome/.cache/pip \

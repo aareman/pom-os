@@ -13,7 +13,7 @@ def test_the_unused_packages_are_never_installed():
     install = re.search(r"RUN dnf -y install [^@]*@workstation-product-environment",
                         CONTAINERFILE).group()
     for package in ("toolbox", "'libvirt*'", "'abrt*'", "gdb-headless",
-                    "python3-boto3", "python3-botocore", "ibus-typing-booster",
+                    "ibus-typing-booster",
                     "gnome-boxes", "gnome-software", "gnome-tour"):
         assert f"--exclude={package}" in install
 
